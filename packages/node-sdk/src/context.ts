@@ -1,5 +1,5 @@
 import type { ToolInputDisplay } from '@coderai/agent-core-v2/tool/toolInputDisplay';
-import type { ContentPart, Message } from '@coderai/kosong';
+import type { ContentPart, Message } from '@coderai/agent-core-v2';
 
 import type { BackgroundTaskStatus } from '#/task';
 

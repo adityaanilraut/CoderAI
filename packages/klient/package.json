@@ -1,8 +1,8 @@
 {
   "name": "@coderai/klient",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
-  "description": "Kimi client SDK \u2014 contract-driven facade over agent-core-v2, with an in-memory transport.",
+  "description": "Kimi client SDK \u2014 contract-driven facade over agent-core-v2, routable over ipc or in-memory transports.",
   "license": "MIT",
   "type": "module",
   "imports": {
@@ -30,7 +30,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@coderai/agent-core-v2": "workspace:^",
+    "@coderai/agent-core-v2": "workspace:*",
+    "@coderai/core": "workspace:*",
     "zod": "4.3.6"
+  },
+  "devDependencies": {
+    "ulid": "^3.0.1"
   }
 }

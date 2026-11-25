@@ -1,5 +1,8 @@
 export { CoderaiHarness } from '#/coderai-harness';
-export type { CoderaiHarnessRuntimeOptions } from '#/coderai-harness';
+export type {
+  CoderaiHarnessEnvironmentOptions,
+  CoderaiHarnessRuntimeOptions,
+} from '#/coderai-harness';
 export { Session } from '#/session';
 export { KimiAuthFacade } from '#/auth';
 export {
@@ -64,7 +67,25 @@ export {
   redact,
   resolveGlobalLogPath,
 } from '#/logging/index';
+export {
+  computeUpdateStatus,
+  isMissingMarketplaceTokenError,
+  isTrustedPluginMarketplaceUrl,
+  KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
+  parsePluginMarketplace,
+  marketplaceEntryInstallableOnHost,
+  marketplaceEntrySupportsClient,
+  marketplaceEntryVisibleOnHost,
+  pluginClientForIdentity,
+  PLUGIN_MARKETPLACE_CLASSIFICATIONS,
+  PLUGIN_MARKETPLACE_CLIENTS,
+  PLUGIN_MARKETPLACE_TIERS,
+  readPluginMarketplace,
+  withLatestVersions,
+} from '@coderai/agent-core-v2/app/plugin/marketplace';
+export { PluginAvailabilityStore } from '@coderai/agent-core-v2/app/plugin/availability';
 export { resolveKimiHome } from '@coderai/agent-core-v2';
+export { sameDir } from '@coderai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 
 export { effectiveModelAlias, loadRuntimeConfigSafe } from '#/config/index';
@@ -72,7 +93,6 @@ export { resolveConfigPath } from '@coderai/agent-core-v2';
 export { limitAgentReplayByTurns } from '#/replay';
 export { parseAgentFileText, resolveAgentPath } from '@coderai/agent-core-v2';
 export { SECONDARY_DERIVED_MODEL_ALIAS } from '#/config/index';
-export { PRIMARY_SUBAGENT_MODEL_CHOICE } from '@coderai/agent-core-v2/session/subagent/configSection';
 
 export { installGlobalProxyDispatcher } from '#/proxy';
 
@@ -121,16 +141,13 @@ export type {
 } from '@coderai/agent-core-v2/agent/media/mediaRef';
 
 export type {
-  KimiAuthCompleteFeedbackUploadInput,
-  KimiAuthCompleteFeedbackUploadPart,
-  KimiAuthCreateFeedbackUploadUrlInput,
-  KimiAuthCreateFeedbackUploadUrlOk,
-  KimiAuthCreateFeedbackUploadUrlResult,
-  KimiAuthFeedbackUploadPart,
-  KimiAuthLoginResult,
-  KimiAuthLogoutResult,
-  KimiAuthSubmitFeedbackInput,
-} from '#/auth';
+  FeedbackAttachmentLevel,
+  FeedbackAvailability,
+  FeedbackSessionPreview,
+  FeedbackSubmitInput,
+  FeedbackSubmitResult,
+} from '@coderai/agent-core-v2/app/auth/feedback';
+export type { KimiAuthLoginResult, KimiAuthLogoutResult } from '#/auth';
 
 export * from '#/events';
 export type * from '#/types';
@@ -139,7 +156,10 @@ export { configureTextBuildWorkerRuntime } from '@coderai/minidb/worker-runtime'
 
 // Compatibility aliases for integrations using the original SDK names.
 export { CoderaiHarness as KimiHarness } from '#/coderai-harness';
-export type { CoderaiHarnessRuntimeOptions as KimiHarnessRuntimeOptions } from '#/coderai-harness';
+export type {
+  CoderaiHarnessEnvironmentOptions as KimiHarnessEnvironmentOptions,
+  CoderaiHarnessRuntimeOptions as KimiHarnessRuntimeOptions,
+} from '#/coderai-harness';
 export { createCoderaiHarness as createKimiHarness } from '#/sdk-rpc-client-v2';
 
 export { detectFileType, MEDIA_SNIFF_BYTES } from '@coderai/agent-core-v2/agent/media/file-type';

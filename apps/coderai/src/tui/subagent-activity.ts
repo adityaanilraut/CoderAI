@@ -1,4 +1,5 @@
 import type { Event } from '@coderai/sdk';
+import { ToolUpdateReader } from '../event-format.js';
 import { sanitizeTerminalText } from './sanitize.js';
 
 export const ACTIVITY_STEPS = 20;
@@ -19,10 +20,11 @@ const serialize = (value: unknown): string => typeof value === 'string' ? value 
 export class SubagentActivityStore {
   private readonly records = new Map<string, AgentActivityRecord>();
   private readonly listeners = new Set<() => void>();
+  private readonly updates = new ToolUpdateReader();
   get(id: string): AgentActivityRecord | undefined { return this.records.get(id); }
   all(): AgentActivityRecord[] { return [...this.records.values()]; }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  clear(): void { this.records.clear(); this.changed(); }
+  clear(): void { this.records.clear(); this.updates.clear(); this.changed(); }
   private changed(): void { for (const listener of this.listeners) listener(); }
   private ensure(id: string): AgentActivityRecord {
     let record = this.records.get(id);
@@ -92,11 +94,14 @@ export class SubagentActivityStore {
           const call = this.call(record, event.toolCallId); call.name = event.name;
           call.args = serialize(event.args).slice(0, ACTIVITY_TEXT_LIMIT); break;
         }
-        case 'tool.progress': {
+        case 'tool.updated': {
+          const update = this.updates.read(event);
+          if (!update) return;
           const call = this.call(record, event.toolCallId);
-          call.progress = ((event.update.replace ? '' : call.progress) + (event.update.text ?? '')).slice(-2048); break;
+          call.progress = ((update.replace ? '' : call.progress) + update.text).slice(-2048); break;
         }
         case 'tool.result': {
+          this.updates.finish(event.agentId, event.toolCallId);
           const call = this.call(record, event.toolCallId); call.status = event.isError ? 'failed' : 'completed';
           call.output = serialize(event.output).slice(0, ACTIVITY_OUTPUT_LIMIT); call.progress = ''; break;
         }

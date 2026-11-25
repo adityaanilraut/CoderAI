@@ -59,3 +59,7 @@ export interface CreateGoalInput {
   readonly replace?: boolean;
   readonly goalId?: string;
 }
+
+export interface EditGoalObjectiveInput {
+  readonly objective: string;
+}

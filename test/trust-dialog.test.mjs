@@ -58,3 +58,40 @@ test('workspace trust renders the project-specific disclosure', () => {
   assert.match(text, /local-server/);
   assert.match(text, /project-skill/);
 });
+
+test('workspace require_trust=false allows headless use without recording trust', { timeout: 25000 }, async t => {
+  const { fixture } = await import('./fixture.mjs');
+  const { writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const f = await fixture();
+  t.after(f.cleanup);
+  const config = join(f.home, 'config.toml');
+  await writeFile(config, '[workspace]\nrequire_trust = false\n');
+  const open = await f.run(['-p', 'workspace with gate disabled']);
+  assert.equal(open.code, 0, open.stderr);
+  await writeFile(config, '[workspace]\nrequire_trust = true\n');
+  const blocked = await f.run(['-p', 'workspace with gate restored']);
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.stderr, /Workspace is not trusted/);
+  assert.equal(f.requests.length, 1);
+});
+
+test('trust in an implicit git project carries into a nested directory', { timeout: 25000 }, async t => {
+  const { fixture } = await import('./fixture.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const { mkdir } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const f = await fixture();
+  t.after(f.cleanup);
+  execFileSync('git', ['init', '-q', f.cwd]);
+  const nested = join(f.cwd, 'nested');
+  await mkdir(nested);
+  const untrusted = await f.run(['-C', nested, '-p', 'nested before trust']);
+  assert.equal(untrusted.code, 1);
+  assert.match(untrusted.stderr, /Workspace is not trusted/);
+  const root = await f.run(['--trust', '-p', 'Trust the repository']);
+  assert.equal(root.code, 0, root.stderr);
+  const inherited = await f.run(['-C', nested, '-p', 'nested after trust']);
+  assert.equal(inherited.code, 0, inherited.stderr);
+  assert.equal(f.requests.length, 2);
+});

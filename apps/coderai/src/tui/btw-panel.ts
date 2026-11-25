@@ -81,7 +81,7 @@ export class BtwPanelController {
     const active = this.active;
     if (!active || active.panel.running || !question.trim()) return false;
     active.panel.submit(question); this.refresh();
-    this.task = this.harness.withInteractiveAgent(active.agentId, () => skills.length ? active.session.promptWithSkills(question, skills) : active.session.prompt(question)).catch(error => {
+    this.task = this.harness.withInteractiveAgent(active.agentId, () => (skills.length ? active.session.promptWithSkills(question, skills) : active.session.prompt(question)).then(() => undefined)).catch(error => {
       if (this.active !== active) return;
       active.panel.done(`Failed: ${String(error)}`); this.refresh();
     });

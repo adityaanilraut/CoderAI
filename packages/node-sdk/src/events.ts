@@ -12,6 +12,7 @@ export type { Event, ToolResultEvent } from '@coderai/agent-core-v2/events';
 export { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE } from '@coderai/agent-core-v2/tool/toolContract';
 
 export type { AgentStatusUpdatedEvent } from '@coderai/agent-core-v2/agent/usage/usageEvents';
+export type { EnvironmentStatusChangedEvent } from '@coderai/agent-core-v2/agent/environmentBinding/environmentEvents';
 export type { SessionMetaUpdatedEvent } from '@coderai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 export type { GoalUpdatedEvent } from '@coderai/agent-core-v2/features/goal/goalOps';
 export type { SkillActivatedEvent } from '@coderai/agent-core-v2/features/skill/skillOps';
@@ -39,10 +40,8 @@ export type { HookResultEvent } from '@coderai/agent-core-v2/features/externalHo
 export type {
   ToolCallStartedEvent,
   ToolCallDeltaEvent,
-  ToolProgressEvent,
+  ToolUpdatedEvent,
 } from '@coderai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-
-export type { ToolUpdate } from '@coderai/agent-core-v2/tool/toolContract';
 export type { McpOAuthAuthorizationUrlUpdateData } from '@coderai/agent-core-v2/agent/mcp/tools/auth';
 
 export type { ToolCallRequest, ToolCallResponse } from '#/interaction';

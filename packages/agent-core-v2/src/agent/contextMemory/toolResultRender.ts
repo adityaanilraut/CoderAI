@@ -1,4 +1,4 @@
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@coderai/core/llm/message';
 
 import { isMcpToolName } from '#/tool/toolContract';
 

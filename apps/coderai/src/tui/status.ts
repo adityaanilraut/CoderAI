@@ -1,6 +1,6 @@
 import type { TuiConfig } from './config.js';
 import chalk from 'chalk';
-import { truncateToWidth, visibleWidth, type Component } from '@coderai/pi-tui';
+import { ANIMATION_FRAME_INTERVAL_MS, AnimationFrameScheduler, truncateToWidth, visibleWidth, type Component } from '@coderai/pi-tui';
 import type { SessionStatus, TurnStepRetryingEvent } from '@coderai/sdk';
 import { colors } from './theme.js';
 import { sanitizeTerminalText } from './sanitize.js';
@@ -95,10 +95,12 @@ export class ActivityIndicator implements Component {
   private since = 0;
   private active = false;
   private enabled = false;
-  private interval?: ReturnType<typeof setInterval>;
+  private frame?: number;
+  private frameTime?: number;
   private retry?: Retry & { at: number };
 
-  constructor(private readonly refresh: () => void, private readonly now = Date.now) {}
+  constructor(private readonly refresh: () => void, private readonly now = Date.now,
+    private readonly animation: Pick<AnimationFrameScheduler, 'requestAnimationFrame' | 'cancelAnimationFrame'> = new AnimationFrameScheduler()) {}
 
   start(): void { this.enabled = true; this.syncTimer(); }
   stop(): void { this.enabled = false; this.syncTimer(); }
@@ -122,11 +124,14 @@ export class ActivityIndicator implements Component {
   }
 
   private syncTimer(): void {
-    if (this.enabled && this.active && !this.interval) {
-      this.interval = setInterval(() => this.refresh(), 120);
-      this.interval.unref();
-    } else if ((!this.enabled || !this.active) && this.interval) {
-      clearInterval(this.interval); this.interval = undefined;
+    if (this.enabled && this.active && this.frame === undefined) {
+      this.frame = this.animation.requestAnimationFrame(time => {
+        this.frame = undefined; this.frameTime = time;
+        this.refresh();
+        this.syncTimer();
+      });
+    } else if ((!this.enabled || !this.active) && this.frame !== undefined) {
+      this.animation.cancelAnimationFrame(this.frame); this.frame = undefined;
     }
   }
 
@@ -142,7 +147,7 @@ export class ActivityIndicator implements Component {
       const wait = Math.max(0, Math.ceil((this.retry.at - now) / 1000));
       label = `Retrying (${this.retry.nextAttempt}/${this.retry.maxAttempts})${wait ? ` · in ${wait}s` : ' · requesting model'}`;
     }
-    const spinner = frames[Math.floor(now / 120) % frames.length];
+    const spinner = frames[Math.floor((this.frameTime ?? now) / ANIMATION_FRAME_INTERVAL_MS) % frames.length];
     const suffix = ` · ${elapsed}`;
     const hint = ' · Esc cancel';
     const line = `${spinner} ${label}`;

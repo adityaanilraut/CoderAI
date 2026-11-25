@@ -20,9 +20,13 @@ function extractedSizeError(): Error2 {
   return archiveLimitError('Extracted plugin exceeds 512 MiB.');
 }
 
-export async function downloadZip(url: string, signal?: AbortSignal): Promise<Buffer> {
+export async function downloadZip(
+  url: string,
+  signal?: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Buffer> {
   const timeout = AbortSignal.timeout(5 * 60 * 1000);
-  const resp = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  const resp = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   if (!resp.ok || resp.body === null) {
     await resp.body?.cancel().catch(() => {});
     throw new Error2(
@@ -95,11 +99,13 @@ export async function extractZip(buffer: Buffer, destDir: string): Promise<strin
         const destPath = path.resolve(destDir, fileName);
 
         if (destPath !== destDirResolved && !destPath.startsWith(destDirResolved + path.sep)) {
-          rejectArchive(new Error2(
-            ErrorCodes.PLUGIN_LOAD_FAILED,
-            `Path traversal detected in zip entry: ${fileName}`,
-            { details: { entry: fileName } },
-          ));
+          rejectArchive(
+            new Error2(
+              ErrorCodes.PLUGIN_LOAD_FAILED,
+              `Path traversal detected in zip entry: ${fileName}`,
+              { details: { entry: fileName } },
+            ),
+          );
           return;
         }
 
@@ -112,11 +118,13 @@ export async function extractZip(buffer: Buffer, destDir: string): Promise<strin
 
         zipfile.openReadStream(entry, (streamErr, stream) => {
           if (streamErr !== null || stream === undefined) {
-            rejectArchive(new Error2(
-              ErrorCodes.PLUGIN_LOAD_FAILED,
-              `Failed to read ${fileName} from archive: ${streamErr?.message ?? 'unknown error'}`,
-              { cause: streamErr ?? undefined, details: { entry: fileName } },
-            ));
+            rejectArchive(
+              new Error2(
+                ErrorCodes.PLUGIN_LOAD_FAILED,
+                `Failed to read ${fileName} from archive: ${streamErr?.message ?? 'unknown error'}`,
+                { cause: streamErr ?? undefined, details: { entry: fileName } },
+              ),
+            );
             return;
           }
 

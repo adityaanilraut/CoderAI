@@ -19,6 +19,7 @@
     "test:native": "bun scripts/test-native.mjs"
   },
   "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.15.3",
     "@types/picomatch": "^4.0.3",
@@ -33,16 +34,19 @@
   "dependencies": {
     "@antfu/utils": "^9.3.0",
     "@anthropic-ai/sdk": "^0.95.2",
+    "@aws/bedrock-token-generator": "^1.1.0",
     "@google/genai": "^1.49.0",
     "@jsquash/webp": "^1.5.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@mozilla/readability": "^0.6.0",
+    "@noble/hashes": "^2.0.0",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",
     "chalk": "^5.4.1",
     "chokidar": "^4.0.3",
     "cli-highlight": "^2.1.11",
     "commander": "^13.1.0",
+    "cross-spawn": "^7.0.6",
     "get-east-asian-width": "1.6.0",
     "ignore": "^5.3.2",
     "immer": "^11.1.0",
@@ -51,6 +55,7 @@
     "linkedom": "^0.18.12",
     "lovely-mermaid": "0.3.3",
     "marked": "18.0.11",
+    "marked-cjk-friendly": "0.1.2",
     "openai": "^6.34.0",
     "pathe": "^2.0.3",
     "picomatch": "^4.0.4",
@@ -63,10 +68,11 @@
     "tar": "^7.5.13",
     "ulid": "^3.0.1",
     "undici": "^7.27.1",
+    "uuid": "14.0.1",
     "xstate": "^5.32.5",
     "yauzl": "^3.3.0",
     "yazl": "^3.3.1",
-    "zod": "^4.3.6"
+    "zod": "4.3.6"
   },
   "files": [
     "dist/coderai.mjs",

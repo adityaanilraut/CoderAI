@@ -61,3 +61,98 @@ test('provider and model updates preserve aliases and defaults', { timeout: 3000
   assert.match(config, /new-model/); assert.match(config, /image_in/);
   assert.match(config, /default_model = "coding"/);
 });
+
+test('cloud provider commands accept optional endpoints and ambient credentials', { timeout: 30000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  for (const key of Object.keys(f.env)) if (key.startsWith('CODERAI_MODEL_')) delete f.env[key];
+  const run = async (...args) => {
+    const result = await f.run(args);
+    assert.equal(result.code, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.match(await run('providers', 'add', 'bedrock', 'bedrock', '--region', 'us-west-2'), /AWS default credential chain/);
+  await run('models', 'add', 'amazon', 'bedrock', 'anthropic.claude-sonnet-4-5-20250929-v1:0', '100000');
+  await run('models', 'default', 'amazon');
+  await run('doctor');
+  await run('providers', 'update', 'bedrock', 'bedrock', '--profile', 'developer');
+  assert.match(await run('providers', 'add', 'vertex', 'vertexai', '--project', 'example-project', '--location', 'global'), /Application Default Credentials/);
+  await run('models', 'add', 'gemini', 'vertex', 'gemini-2.5-flash', '100000');
+  await run('models', 'default', 'gemini');
+  await run('doctor');
+  const invalid = await f.run(['providers', 'update', 'bedrock', 'bedrock', '--base-url', 'file:///tmp/provider']);
+  assert.equal(invalid.code, 1);
+  assert.match(invalid.stderr, /HTTP/);
+  const invalidKey = await f.run(['providers', 'update', 'vertex', 'vertexai', '--key-env', 'bad-key']);
+  assert.equal(invalidKey.code, 1);
+  assert.match(invalidKey.stderr, /environment variable name is invalid/);
+  const config = await readFile(join(f.home, 'config.toml'), 'utf8');
+  assert.match(config, /AWS_REGION = "us-west-2"/);
+  assert.match(config, /AWS_PROFILE = "developer"/);
+  assert.match(config, /project = "example-project"/);
+  assert.match(config, /location = "global"/);
+  assert.doesNotMatch(config, /api_key_env = "[^"]+/);
+  assert.equal(f.requests.length, 0);
+});
+
+test('models.dev catalog lists and imports through a local HTTP fixture without sending credentials', { timeout: 30000 }, async t => {
+  const { createServer } = await import('node:http');
+  const { writeFile } = await import('node:fs/promises');
+  const { parse } = await import('smol-toml');
+  const f = await fixture(); t.after(f.cleanup);
+  const requests = [];
+  const catalog = {
+    example: {
+      id: 'example', name: 'Example Catalog Provider', type: 'openai', api: f.env.CODERAI_MODEL_BASE_URL,
+      env: ['CATALOG_SUGGESTED_KEY'],
+      models: { 'test-model': { id: 'test-model', name: 'Catalog Test', limit: { context: 64000, output: 4096 } } },
+    },
+  };
+  const registry = createServer((req, res) => {
+    requests.push({ url: req.url, authorization: req.headers.authorization });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(catalog));
+  });
+  await new Promise(resolve => registry.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { registry.close(resolve); registry.closeAllConnections(); }));
+  const preload = join(f.cwd, 'local-catalog.mjs');
+  await writeFile(preload, `
+    const original = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      if (String(input) !== 'https://models.dev/api.json') throw new Error('Unexpected network request in catalog fixture');
+      return original('http://127.0.0.1:${registry.address().port}/api.json', init);
+    };
+  `);
+  f.env.BUN_OPTIONS = '--preload=./local-catalog.mjs';
+  f.env.CATALOG_SUGGESTED_KEY = 'must-not-be-copied';
+  f.env.TEST_INFERENCE_KEY = 'test-inference-only';
+  const run = async (...args) => {
+    const result = await f.run(['providers', 'catalog', ...args]);
+    assert.equal(result.code, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.match(await run('list'), /example\s+Example Catalog Provider\s+1 models/);
+  const detail = await run('list', 'example');
+  assert.match(detail, /CATALOG_SUGGESTED_KEY/);
+  assert.match(detail, /test-model\s+Catalog Test\s+64000 context tokens/);
+
+  const configPath = join(f.home, 'config.toml');
+  await run('add', 'example');
+  let config = parse(await readFile(configPath, 'utf8'));
+  assert.equal(config.providers.example.api_key, undefined);
+  assert.equal(config.providers.example.api_key_env, undefined);
+  assert.equal(config.providers.example.source, undefined);
+  assert.equal(config.models['example/test-model'].max_context_size, 64000);
+  assert.equal(config.default_model, 'example/test-model');
+  const conflict = await f.run(['providers', 'catalog', 'add', 'example']);
+  assert.equal(conflict.code, 1);
+  assert.match(conflict.stderr, /already exists/);
+
+  const removed = await f.run(['providers', 'remove', 'example']); assert.equal(removed.code, 0, removed.stderr);
+  await run('add', 'example', '--key-env', 'TEST_INFERENCE_KEY');
+  const contents = await readFile(configPath, 'utf8');
+  config = parse(contents);
+  assert.equal(config.providers.example.api_key_env, 'TEST_INFERENCE_KEY');
+  assert.doesNotMatch(contents, /must-not-be-copied|test-inference-only/);
+  assert.deepEqual(requests, Array.from({ length: 5 }, () => ({ url: '/api.json', authorization: undefined })));
+  assert.equal(f.requests.length, 0);
+});

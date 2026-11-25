@@ -1,4 +1,5 @@
 import type { Event, ToolInputDisplay } from '@coderai/sdk';
+import { ToolUpdateReader } from '../event-format.js';
 import type { TerminalView } from './view.js';
 
 type ActivityView = Pick<TerminalView, 'setActivity' | 'setRetry' | 'dialogOpen'>;
@@ -18,6 +19,7 @@ function toolDetail(display?: ToolInputDisplay): string {
 
 export class TurnActivity {
   private readonly tools = new Map<string, Tool>();
+  private readonly updates = new ToolUpdateReader();
   private retrying = false;
   private cancelled = false;
 
@@ -39,8 +41,8 @@ export class TurnActivity {
   handle(event: Event): void {
     if (event.agentId !== 'main') return;
     switch (event.type) {
-      case 'turn.started': this.tools.clear(); this.cancelled = false; this.waiting(); break;
-      case 'turn.ended': this.tools.clear(); this.retrying = false; break;
+      case 'turn.started': this.tools.clear(); this.updates.clear(); this.cancelled = false; this.waiting(); break;
+      case 'turn.ended': this.tools.clear(); this.updates.clear(); this.retrying = false; break;
       // Keep the retry attempt and provider reason visible until there is new output.
       case 'turn.step.started': if (!this.retrying) this.waiting(); break;
       case 'turn.step.completed': if (this.retrying) this.waiting(); break;
@@ -50,15 +52,16 @@ export class TurnActivity {
         const tool = { label: event.description || `Running ${event.name}`, detail: toolDetail(event.display) };
         this.tools.set(event.toolCallId, tool); this.show(tool.label, tool.detail); break;
       }
-      case 'tool.progress': {
+      case 'tool.updated': {
+        const update = this.updates.read(event);
         const tool = this.tools.get(event.toolCallId);
-        if (tool) {
-          tool.detail = event.update.text || tool.detail;
+        if (tool && update) {
+          tool.detail = update.text || tool.detail;
           this.show(tool.label, tool.detail);
         }
         break;
       }
-      case 'tool.result': this.tools.delete(event.toolCallId); this.waiting(); break;
+      case 'tool.result': this.updates.finish(event.agentId, event.toolCallId); this.tools.delete(event.toolCallId); this.waiting(); break;
       case 'turn.step.retrying':
         this.retrying = true;
         if (!this.cancelled && !this.view.dialogOpen) this.view.setRetry(event);

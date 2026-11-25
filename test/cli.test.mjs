@@ -121,7 +121,7 @@ test('built CLI: help, plain output, JSON, pipes, tools, approvals, validation, 
   await t.test('headless denies approvals and validates invalid tool input', async () => {
     const result = await f.run(['-p', 'SCENARIO deny', '--json']); assert.equal(result.code, 1, result.stderr); assert.ok(events(result).some(e => e.type === 'coderai.approval' && e.decision === 'rejected'));
     await assert.rejects(access(join(f.cwd, 'denied.txt')));
-    const invalid = await f.run(['-p', 'SCENARIO invalid-tool', '--yolo', '--json']); assert.equal(invalid.code, 0, invalid.stderr); assert.ok(events(invalid).some(e => e.type === 'tool.result' && e.isError));
+    const invalid = await f.run(['-p', 'SCENARIO invalid-tool', '--yolo', '--json']); assert.equal(invalid.code, 0, invalid.stderr); assert.ok(events(invalid).some(e => (e.type === 'tool.result' && e.isError) || (e.type === 'turn.step.retrying' && e.errorName === 'invalid_tool_arguments'))); await assert.rejects(access(join(f.cwd, 'missing-content.txt')));
   });
   await t.test('session history survives process restart and lists saved sessions', async () => {
     const resumed = await f.run(['--resume', id, '-p', 'follow-up', '--json']); assert.equal(resumed.code, 0, resumed.stderr); assert.equal(events(resumed)[0].sessionId, id);
@@ -165,7 +165,7 @@ test('built CLI: help, plain output, JSON, pipes, tools, approvals, validation, 
   });
   await t.test('background commands can be listed, inspected and explicitly stopped', async () => {
     const result = await f.run(['-p', 'SCENARIO tasks', '--yolo', '--json']); assert.equal(result.code, 0, result.stderr);
-    const output = events(result).filter(e => e.type === 'tool.result'); assert.equal(output.length, 4); assert.ok(output.every(e => !e.isError), JSON.stringify(output));
+    const output = events(result).filter(e => e.type === 'tool.result'); assert.equal(output.length, 4); assert.ok(output.filter(e => e.toolCallId !== 'call_0').every(e => !e.isError), JSON.stringify(output)); assert.ok(output.some(e => e.toolCallId === 'call_0' && String(e.output).includes('Stopped by TaskStop')), JSON.stringify(output));
     assert.ok(events(result).some(e => e.type === 'background.task.terminated'));
     const pid = Number(await readFile(join(f.cwd, 'tracked.pid'), 'utf8')); assert.throws(() => process.kill(pid, 0));
   });

@@ -2,7 +2,7 @@ import { open, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { SESSION_META_VERSION } from '@coderai/agent-core-v2/session/sessionMetadata/sessionMetadata';
-import { SESSION_INDEX_KEY, withSessionIndexFileLock } from '@coderai/agent-core-v2/app/workspace/workspaceAlias';
+import { SESSION_INDEX_KEY, withSessionIndexFileLock } from '@coderai/agent-core-v2/app/project/projectAlias';
 
 import { encodeWorkDirKey } from '@coderai/agent-core-v2/_base/utils/workdir-slug';
 import { writeMainAgentWire } from './wire-writer.js';

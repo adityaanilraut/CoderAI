@@ -272,7 +272,7 @@ test('real PTY: fullscreen search, wheel scrolling, links, resize and cancellati
     { wait: '1/1', send: '\r' },
     { wait: '', send: '\x1b' },
     { wait: '', resize: { columns: 52, rows: 18 }, send: '\x1b[<64;10;3M\x1b[<65;10;3M' },
-    { wait: '', send: '\x1b[F' },
+    { wait: '', send: '\x1b[1;5F' },
     { wait: '', send: '/new\r' },
     { wait: 'New session', send: '/quit\r' },
   ], { columns: 90, rows: 26 });
@@ -321,7 +321,7 @@ test('fullscreen host search entry preserves focus and links dispatch through th
 
 test('capability installs follow the engine background state machine without duplicate starts and report failures', async () => {
   let installed = false, starts = 0, fail = false;
-  const service = new api.CapabilityService({}, {}, {}, { warn() {} }, {}, [{
+  const service = new api.CapabilityService({}, {}, {}, {}, { warn() {} }, {}, [{
     id: 'kimi-cu', displayName: 'Test capability', description: 'Controlled installer', supported: true,
     detect: async () => ({ steps: [{ id: 'runtime', state: installed ? 'ok' : 'missing' }] }),
     install: async report => { starts++; report('runtime', 50); await new Promise(resolve => setTimeout(resolve, 20)); if (fail) throw new Error('Installer failed for test'); installed = true; },

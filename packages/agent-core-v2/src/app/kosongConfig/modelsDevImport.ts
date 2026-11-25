@@ -28,7 +28,10 @@ export interface ImportModelsDevProviderOptions {
   readonly catalogId: string;
   readonly id?: string;
   readonly apiKey?: string;
+  /** Inference only. Catalog requests are unauthenticated. */
+  readonly apiKeyEnv?: string;
   readonly baseUrl?: string;
+  readonly replaceExisting?: boolean;
 }
 
 export interface ImportModelsDevProviderResult {

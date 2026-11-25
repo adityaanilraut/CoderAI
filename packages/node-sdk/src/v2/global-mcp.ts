@@ -39,7 +39,7 @@ export function parseInlineMcpServer(server: GlobalMcpServerConfig): GlobalMcpSe
       `Invalid MCP server "${server.name}": ${parsed.error.message}`,
     );
   }
-  return { name: server.name, ...localStdioRuntime(parsed.data) };
+  return { name: server.name, ...localStdioEnvironment(parsed.data) };
 }
 
 /**
@@ -57,7 +57,7 @@ export function parseReconnectMcpServerConfig(
       `Invalid MCP server config for "${name}": ${parsed.error.message}`,
     );
   }
-  return localStdioRuntime(parsed.data);
+  return localStdioEnvironment(parsed.data);
 }
 
 export function normalizeServerName(name: string): string {
@@ -66,16 +66,21 @@ export function normalizeServerName(name: string): string {
   throw new KimiError(ErrorCodes.REQUEST_INVALID, 'MCP server name cannot be empty');
 }
 
-/** Session overlays require an explicit binding; CoderAI's default runtime is local. */
-function localStdioRuntime(config: McpServerConfig): McpServerConfig {
-  return config.transport === 'stdio' ? { ...config, runtime_id: config.runtime_id ?? 'local' } : config;
+/** Session overlays require an explicit binding; CoderAI's default environment is local. */
+function localStdioEnvironment(config: McpServerConfig): McpServerConfig {
+  return config.transport === 'stdio' ? { ...config, environment_id: config.environment_id ?? 'local' } : config;
 }
-export function parseSessionMcpServers(servers: Readonly<Record<string, McpServerConfig>> | undefined): Record<string, McpServerConfig> | undefined {
+
+export function parseSessionMcpServers(
+  servers: Readonly<Record<string, McpServerConfig>> | undefined,
+): Record<string, McpServerConfig> | undefined {
   if (servers === undefined) return undefined;
   const result: Record<string, McpServerConfig> = Object.create(null) as Record<string, McpServerConfig>;
   for (const [name, config] of Object.entries(servers)) {
     const key = normalizeServerName(name);
-    if (Object.hasOwn(result, key)) throw new KimiError(ErrorCodes.REQUEST_INVALID, `Duplicate MCP server name: ${key}`);
+    if (Object.hasOwn(result, key)) {
+      throw new KimiError(ErrorCodes.REQUEST_INVALID, `Duplicate MCP server name: ${key}`);
+    }
     result[key] = mcpConfigWithoutName(parseInlineMcpServer({ name: key, ...config }));
   }
   return result;

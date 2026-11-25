@@ -1,6 +1,6 @@
 {
   "name": "@coderai/sdk",
-  "version": "0.21.1",
+  "version": "0.23.2",
   "private": true,
   "description": "TypeScript SDK for the Kimi Code Agent",
   "license": "MIT",
@@ -34,6 +34,14 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./exec-server": {
+      "types": "./src/exec-server.ts",
+      "default": "./src/exec-server.ts"
+    },
+    "./ssh-askpass": {
+      "types": "./src/ssh-askpass.ts",
+      "default": "./src/ssh-askpass.ts"
+    },
     "./media": {
       "types": "./src/media.ts",
       "default": "./src/media.ts"
@@ -47,14 +55,21 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@antfu/utils": "^9.3.0",
     "smol-toml": "^1.6.1",
+    "yazl": "^3.3.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@coderai/agent-core-v2": "workspace:^",
-    "@coderai/oauth": "workspace:^",
-    "@coderai/klient": "workspace:^",
-    "@coderai/kosong": "workspace:^",
+    "@anthropic-ai/sdk": "^0.95.2",
+    "@google/genai": "^1.49.0",
+    "@coderai/agent-core-v2": "workspace:*",
+    "@coderai/core": "workspace:*",
+    "@coderai/oauth": "workspace:*",
+    "@coderai/klient": "workspace:*",
+    "@types/yazl": "^2.4.6",
+    "jimp": "^1.6.1",
+    "openai": "^6.34.0",
     "@coderai/minidb": "workspace:*"
   }
 }

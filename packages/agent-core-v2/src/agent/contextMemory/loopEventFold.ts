@@ -1,13 +1,11 @@
 import { freeze, isDraft, original } from 'immer';
 
-import type { FinishReason } from '#human/llm/finish-reason';
-import { createToolMessage } from '#/llm-adapter/contract/message';
-import type { ContentPart, ToolCall } from '#human/llm/message';
-import type { TokenUsage } from '#human/llm/usage';
+import type { FinishReason } from '@coderai/core/llm/response';
+import { createToolMessage, type ContentPart, type ToolCall } from '@coderai/core/llm/message';
+import type { TokenUsage } from '@coderai/core/llm/usage';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import type { ContextMessage, ContextMessageTiming } from './types';
-import { shouldRenderWallTime } from './toolResultRender';
 import { isVacuousContentPart } from './vacuousContent';
 
 const TOOL_INTERRUPTED_ON_RESUME_OUTPUT =
@@ -16,6 +14,7 @@ const TOOL_INTERRUPTED_ON_RESUME_OUTPUT =
 export interface AssistantSealMeta {
   readonly usage?: TokenUsage;
   readonly llmTiming?: ContextMessageTiming;
+  readonly providerMessageId?: string;
 }
 
 export type LoopRecordedEvent =
@@ -47,6 +46,9 @@ export type LoopRecordedEvent =
       readonly type: 'content.part';
       readonly stepUuid: string;
       readonly part: ContentPart;
+      readonly block?: number;
+      readonly startedAt?: number;
+      readonly durationMs?: number;
       readonly uuid?: string;
       readonly turnId?: string;
       readonly step?: number;
@@ -55,8 +57,10 @@ export type LoopRecordedEvent =
       readonly type: 'tool.call';
       readonly stepUuid: string;
       readonly toolCallId: string;
+      readonly rawId?: string;
       readonly name: string;
       readonly args?: unknown;
+      readonly argsRaw?: string;
       readonly extras?: Record<string, unknown>;
       readonly display?: ToolInputDisplay;
       readonly uuid?: string;
@@ -122,7 +126,10 @@ function createLoopEventFoldWithState(
   const closePending = (time: number | undefined): void => {
     if (pending.size === 0) return;
     for (const toolCallId of pending.keys()) {
-      sink.pushToolMessage(interruptedToolMessage(toolCallId), time);
+      const hasRecordedResult = deferred.some(
+        (entry) => entry.message.role === 'tool' && entry.message.toolCallId === toolCallId,
+      );
+      if (!hasRecordedResult) sink.pushToolMessage(interruptedToolMessage(toolCallId), time);
     }
     pending.clear();
     flushDeferred();
@@ -165,7 +172,6 @@ function createLoopEventFoldWithState(
           return;
         }
         case 'step.end': {
-          if (event.finishReason === 'interrupted' || event.finishReason === 'error') return;
           settleOpen(time, stepEndSealMeta(event));
           flushDeferred();
           return;
@@ -182,8 +188,10 @@ function createLoopEventFoldWithState(
             type: 'function',
             id: event.toolCallId,
             name: event.name,
-            arguments: event.args === undefined ? null : JSON.stringify(event.args),
-            ...(event.extras !== undefined ? { extras: event.extras } : {}),
+            arguments:
+              event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
+            extras: event.extras,
+            rawId: event.rawId,
           };
           sink.appendOpenToolCall(call, event.display);
           pending.set(event.toolCallId, event.name);
@@ -192,7 +200,6 @@ function createLoopEventFoldWithState(
         }
         case 'tool.result': {
           if (!pending.has(event.toolCallId)) return;
-          const toolName = pending.get(event.toolCallId)!;
           pending.delete(event.toolCallId);
           const output = event.result.output;
           sink.pushToolMessage(
@@ -203,7 +210,7 @@ function createLoopEventFoldWithState(
               ),
               isError: event.result.isError,
               note: event.result.note,
-              durationMs: shouldRenderWallTime(toolName) ? event.result.durationMs : undefined,
+              durationMs: event.result.durationMs,
             },
             time,
           );
@@ -257,6 +264,12 @@ export function foldLoopEvent(
   const bound = boundOf(state, mutable);
   bound.sink.setMutable(mutable);
   bound.fold.loopEvent(event, undefined);
+  return bind(bound, bound.sink.current());
+}
+
+export function foldSettle(state: readonly ContextMessage[]): readonly ContextMessage[] {
+  const bound = boundOf(state, false);
+  bound.fold.settle(undefined);
   return bind(bound, bound.sink.current());
 }
 
@@ -324,14 +337,17 @@ function createFoldSink(initial: readonly ContextMessage[], initialMutable: bool
       updateOpen((message) => ({ ...message, content: [...message.content, part] }));
     },
     appendOpenToolCall: (call, display) => {
-      updateOpen((message) => ({
-        ...message,
-        toolCalls: [...message.toolCalls, call],
-        toolCallDisplays:
-          display === undefined
-            ? message.toolCallDisplays
-            : { ...message.toolCallDisplays, [call.id]: display },
-      }));
+      updateOpen((message) => {
+        if (message.role !== 'assistant') return message;
+        return {
+          ...message,
+          toolCalls: [...message.toolCalls, call],
+          toolCallDisplays:
+            display === undefined
+              ? message.toolCallDisplays
+              : { ...message.toolCallDisplays, [call.id]: display },
+        };
+      });
     },
     dropOpenAssistant: () => {
       if (openIndex === -1) return;
@@ -347,6 +363,7 @@ function createFoldSink(initial: readonly ContextMessage[], initialMutable: bool
         ...message,
         usage: meta?.usage,
         llmTiming: meta?.llmTiming,
+        providerMessageId: meta?.providerMessageId,
         partial: undefined,
       }));
       openIndex = -1;
@@ -379,6 +396,7 @@ function recoverFoldState(state: readonly ContextMessage[]): InitialFoldState | 
   const openIndex = findOpenAssistantIndex(state);
   if (openIndex === -1) return undefined;
   const open = state[openIndex]!;
+  if (open.role !== 'assistant') return undefined;
   const resolvedToolCallIds = new Set<string>();
   for (let i = openIndex + 1; i < state.length; i++) {
     const message = state[i]!;
@@ -410,6 +428,10 @@ function stepEndSealMeta(
     llmStreamDurationMs: event.llmStreamDurationMs,
   };
   const hasTiming = Object.values(timing).some((value) => value !== undefined);
-  if (event.usage === undefined && !hasTiming) return undefined;
-  return { usage: event.usage, llmTiming: hasTiming ? timing : undefined };
+  if (event.usage === undefined && !hasTiming && event.messageId === undefined) return undefined;
+  return {
+    usage: event.usage,
+    llmTiming: hasTiming ? timing : undefined,
+    providerMessageId: event.messageId,
+  };
 }

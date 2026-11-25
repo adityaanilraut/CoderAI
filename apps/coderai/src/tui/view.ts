@@ -15,7 +15,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
   TuiMainScreen, TuiAltScreen, ScrollView, VStack, getNativeClipboard, ProcessTerminal, Editor, Text,
-  matchesKey, Key, Container, type Component,
+  matchesKey, isKeyRelease, Key, Container, truncateToWidth, visibleWidth, type Component, type OverlayHandle,
 } from '@coderai/pi-tui';
 import { colors, editorTheme, markdownTheme, refreshTerminalTheme } from './theme.js';
 import { sanitizeTerminalText, TerminalSanitizer } from './sanitize.js';
@@ -36,6 +36,24 @@ import { TaskOutputViewer, watchTaskOutput } from './task-output.js';
 import type { Session } from '@coderai/sdk';
 import { SubagentActivityStore, agentActivityText } from './subagent-activity.js';
 import { WelcomePanel } from './welcome.js';
+import { animationFrameRate, fullscreenUnavailable } from './terminal-preferences.js';
+import { PromptPrediction } from './prediction.js';
+import type { ClipboardCopyMethod } from '../clipboard-text.js';
+import type { SuggestFilesInput, SuggestFilesResult } from '@coderai/sdk';
+
+class PromptEditor extends Editor {
+  ghostText?: string;
+
+  override render(width: number): string[] {
+    const lines = super.render(width);
+    if (!this.ghostText || this.getText() || !lines[1]) return lines;
+    lines[1] = lines[1].replace(/ +$/, padding => {
+      const ghost = truncateToWidth(this.ghostText!, padding.length, '…', true);
+      return chalk.hex(colors.textMuted).dim(ghost) + padding.slice(visibleWidth(ghost));
+    });
+    return lines;
+  }
+}
 
 export class TerminalView {
   preferences: TuiConfig = structuredClone(DEFAULT_TUI_CONFIG);
@@ -45,9 +63,18 @@ export class TerminalView {
   onSessionReloaded?: () => void;
   onPreferencesChanged?: (config: TuiConfig) => void;
   readonly tui: TuiMainScreen | TuiAltScreen;
-  readonly editor: Editor;
-  readonly transcript = new ConversationTranscript();
-  readonly status = new ActivityIndicator(() => this.tui.requestRender());
+  readonly editor: PromptEditor;
+  readonly transcript: ConversationTranscript;
+  readonly status: ActivityIndicator;
+  readonly prediction = new PromptPrediction(() => {
+    this.editor.ghostText = this.prediction.text;
+    this.tui.requestRender();
+  });
+  inputRevision = 0;
+  private fullscreenFallback?: string;
+  private thinkingFrame?: number;
+  private lastThinkingFrameSecond?: number;
+  private additionalDirs: readonly string[] = [];
   readonly footer = new StatusFooter();
   readonly welcome = new WelcomePanel();
   readonly todoPane = new TodoListComponent(true);
@@ -55,10 +82,11 @@ export class TerminalView {
   readonly updates = new UpdatesPanel(() => this.tui.terminal.rows);
   readonly agents = new SubagentActivityStore();
   readonly queuePane = new Text('', 1, 0);
+  private readonly detachHint = new Text('', 1, 0);
   readonly attachmentPane = new AttachmentPane(() => this.tui.requestRender(), () => this.tui.terminal.rows);
   private gitBranch: string | null = null;
   private readonly git = new GitStatusPoller(status => { this.gitBranch = status?.branch ?? null; this.footer.setGitStatus(status); if (this.statusPayload) { this.statusPayload = { ...this.statusPayload, gitBranch: this.gitBranch }; this.statusCommand?.maybeRefresh(this.statusPayload); } this.tui.requestRender(); });
-  private dialog?: { resolve: (answer: string) => void; onCancel?: (data: string) => void; exitOnEof?: boolean };
+  private dialog?: { overlay: OverlayHandle; resolve: (answer: string) => void; onCancel?: (data: string) => void; exitOnEof?: boolean };
   private dialogs = Promise.resolve('');
   private stopped = false;
   private started = false;
@@ -76,8 +104,9 @@ export class TerminalView {
   private historyWorkspace = '';
   private historyVersion = 0;
   private recentHistory: string[] = [];
-  suggestFiles?: (workDir: string, query: string) => Promise<import('@coderai/sdk').SuggestFilesResult | undefined>;
-  onSubmit?: (text: string) => void;
+  suggestFiles?: (workDir: string, input: SuggestFilesInput) => Promise<SuggestFilesResult | undefined>;
+  onSubmit?: (text: string, oppositeFollowUp?: boolean) => void;
+  canSubmitOppositeFollowUp?: () => boolean;
   onInterrupt?: () => void;
   onEscape?: () => boolean;
   onExit?: () => void;
@@ -92,11 +121,25 @@ export class TerminalView {
   constructor(private readonly home: string, cwd: string, private commands: { name: string; description?: string }[], initial: TuiConfig = structuredClone(DEFAULT_TUI_CONFIG)) {
     this.preferences = initial;
     const terminal = new ProcessTerminal({ oscTimeout: 1000 });
-    this.tui = initial.tuiMode === 'fullscreen' ? new TuiAltScreen(terminal, true, join(home, 'logs'), {
+    this.fullscreenFallback = initial.tuiMode === 'fullscreen' ? fullscreenUnavailable() : undefined;
+    this.tui = initial.tuiMode === 'fullscreen' && !this.fullscreenFallback ? new TuiAltScreen(terminal, true, join(home, 'logs'), {
       openUrl: url => { void openBrowser(url).then(opened => { if (!opened && !this.stopped) this.notice(`Could not open link. Open it manually: ${url}`); }).catch(error => this.error(error)); },
       refocusMouseGuardMs: 200,
+      dimUnfocused: true,
+      copyOnSelect: initial.copyOnSelect,
+      selectableOverlay: () => {
+        const bounds = this.dialog?.overlay.getBounds();
+        if (!bounds || bounds.width <= 4 || bounds.height <= 2) return bounds;
+        return { row: bounds.row + 1, col: bounds.col + 2, height: bounds.height - 2, width: bounds.width - 4 };
+      },
+      beforeViewportInput: data => this.handlePredictionInput(data),
       scrollToEndIndicator: () => chalk.hex(colors.primary)(' ↓ Jump to bottom '),
-      copySelection: async text => { try { await copyTextToClipboard(text); return true; } catch { return false; } },
+      copySelection: async text => {
+        try {
+          const method = await copyTextToClipboard(text);
+          return method === 'osc52' ? 'Clipboard request sent (OSC 52)' : true;
+        } catch (error) { return error instanceof Error ? error.message : false; }
+      },
       onRightClickPaste: () => {
         const focused = this.tui instanceof TuiAltScreen ? this.tui.getFocusedComponent() : null;
         void getNativeClipboard()?.getText().then(text => {
@@ -105,18 +148,23 @@ export class TerminalView {
         }).catch(() => {});
       },
     }) : new TuiMainScreen(terminal, true, join(home, 'logs'));
+    const fps = animationFrameRate();
+    if (fps !== undefined) this.tui.setAnimationFrameRate(fps);
+    this.transcript = new ConversationTranscript(this.tui.mode === 'fullscreen' ? () => performance.now() : undefined);
+    this.status = new ActivityIndicator(() => this.tui.requestRender(), Date.now, this.tui);
     markdownTerminal.fullscreen = this.tui.mode === 'fullscreen';
     markdownTerminal.render = () => { if (!this.stopped) this.tui.requestRender(); };
-    this.editor = new Editor(this.tui, editorTheme);
+    this.editor = new PromptEditor(this.tui, editorTheme);
+    this.editor.onChange = text => { if (text) this.prediction.cancel('input'); };
     this.promptHistory = new PromptHistory(home);
     this.setWorkspace(cwd);
     this.tui.addChild(this.welcome);
-    this.tui.addChild(this.transcript); this.tui.addChild(this.todoPane); this.tui.addChild(this.queuePane); this.tui.addChild(this.status); this.tui.addChild(this.attachmentPane); this.tui.addChild(this.updates); this.tui.addChild(this.btwPane); this.tui.addChild(this.editor); this.tui.addChild(this.footer);
+    this.tui.addChild(this.transcript); this.tui.addChild(this.todoPane); this.tui.addChild(this.queuePane); this.tui.addChild(this.status); this.tui.addChild(this.detachHint); this.tui.addChild(this.attachmentPane); this.tui.addChild(this.updates); this.tui.addChild(this.btwPane); this.tui.addChild(this.editor); this.tui.addChild(this.footer);
     if (this.tui instanceof TuiAltScreen) {
       const document = new Container(); document.addChild(this.welcome); document.addChild(this.transcript);
       const scroll = new ScrollView(document, { follow: 'end', primary: true, scrollbar: 'auto' });
       const dock = new VStack();
-      for (const component of [this.todoPane, this.queuePane, this.status, this.attachmentPane, this.updates, this.btwPane]) dock.addChild(component, { shrink: 1, minSize: 0 });
+      for (const component of [this.todoPane, this.queuePane, this.status, this.detachHint, this.attachmentPane, this.updates, this.btwPane]) dock.addChild(component, { shrink: 1, minSize: 0 });
       dock.addChild(this.editor, { shrink: 0, minSize: 3 });
       dock.addChild(this.footer, { shrink: 0, minSize: 1 });
       const root = new VStack();
@@ -125,7 +173,7 @@ export class TerminalView {
       this.tui.setLayoutRoot(root);
     }
     this.tui.setFocus(this.editor);
-    this.editor.onSubmit = text => {
+    const send = (text: string, oppositeFollowUp = false) => {
       if (this.dialog) {
         this.dismissDialog(text); return;
       }
@@ -135,13 +183,23 @@ export class TerminalView {
           const message = `Prompt history could not be saved: ${String(error)}`;
           if (!this.stopped) this.notice(message); else process.stderr.write(sanitizeTerminalText(message) + '\n');
         });
-        this.onSubmit?.(text);
+        this.onSubmit?.(text, oppositeFollowUp);
       }
     };
+    this.editor.onSubmit = send;
     this.tui.addInputListener(data => {
+      if (this.tui.mode === 'regular' && this.handlePredictionInput(data)) return { consume: true };
       if (data === '/' && this.tui instanceof TuiAltScreen && !this.tui.isFollowingOutput && !this.tui.hasOverlay() && !this.dialog && !this.editor.getText()) { this.tui.openTranscriptSearch(); return { consume: true }; }
       if (data === '\x1b[I' || data === '\x1b[O') { this.terminalFocused = data === '\x1b[I'; return { consume: true }; }
+      if (this.tui instanceof TuiAltScreen && !isKeyRelease(data) &&
+          (matchesKey(data, Key.ctrl('c')) || matchesKey(data, Key.super('c'))) && this.tui.hasActiveSelection()) {
+        void this.tui.copyActiveSelectionToClipboard();
+        return { consume: true };
+      }
       if (this.dialog) {
+        if (this.tui instanceof TuiAltScreen && !isKeyRelease(data) && this.tui.hasActiveSelection()) {
+          this.tui.resetTextSelection(); this.tui.requestRender();
+        }
         if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl('c'))) {
           if (this.dialog.onCancel) this.dialog.onCancel(data);
           else this.dismissDialog();
@@ -176,6 +234,11 @@ export class TerminalView {
       }
       if (matchesKey(data, Key.ctrl('d')) && !this.editor.getText()) { this.onExit?.(); return { consume: true }; }
       if (matchesKey(data, Key.escape) && this.onEscape?.()) return { consume: true };
+      if (this.canSubmitOppositeFollowUp?.() && (matchesKey(data, Key.ctrl('q')) || matchesKey(data, Key.ctrl('enter')) || matchesKey(data, Key.super('enter')))) {
+        const text = this.editor.getText();
+        if (text.trim()) { this.editor.setText(''); send(text, true); }
+        return { consume: true };
+      }
       if (matchesKey(data, Key.ctrl('s'))) {
         this.onSteer?.(); return { consume: true };
       }
@@ -197,12 +260,29 @@ export class TerminalView {
       return undefined;
     });
   }
+  private handlePredictionInput(data: string): { consume: true } | undefined {
+    if (isKeyRelease(data) || data === '\x1b[I' || data === '\x1b[O' || /^\x1b\[<(?:35|39);/.test(data)) return undefined;
+    this.inputRevision++;
+    const accept = matchesKey(data, Key.tab) || matchesKey(data, Key.right);
+    if (accept && !this.dialog && this.tui.getFocusedComponent() === this.editor && !this.editor.getText()) {
+      const text = this.prediction.accept();
+      if (text) { this.editor.setText(text); return { consume: true }; }
+    }
+    this.prediction.cancel(matchesKey(data, Key.escape) ? 'escape' : matchesKey(data, Key.enter) ? 'submit' : 'input');
+  }
+  canShowPrediction(): boolean {
+    return !this.stopped && !this.dialog && !this.editor.getText() && this.tui.getFocusedComponent() === this.editor
+      && (!(this.tui instanceof TuiAltScreen) || this.tui.isFollowingOutput);
+  }
   start(): void { this.started = true; this.tui.start(); this.tui.terminal.write('\x1b[?1004h'); this.status.start(); void this.refreshTheme(); }
   async refreshTheme(): Promise<void> { await refreshTerminalTheme(this.tui, this.home, () => !this.stopped); }
   get dialogOpen(): boolean { return this.dialog !== undefined; }
   setWorkspace(cwd: string, additionalDirs: readonly string[] = []): void {
+    this.additionalDirs = additionalDirs;
     this.welcome.setWorkspace(cwd);
-    this.transcript.setWorkspace(cwd); this.editor.setAutocompleteProvider(new CompletionProvider(this.commands, cwd, additionalDirs, (root, query) => this.suggestFiles?.(root, query) ?? Promise.resolve(undefined)));
+    this.transcript.setWorkspace(cwd);
+    this.editor.setAutocompleteProvider(new CompletionProvider(this.commands, cwd, additionalDirs,
+      (root, query, options) => this.suggestFiles?.(root, { ...options, query }) ?? Promise.resolve(undefined), this.preferences.completion));
     if (cwd === this.historyWorkspace) return;
     this.historyWorkspace = cwd; this.recentHistory = []; this.editor.setHistory([]);
     const version = ++this.historyVersion;
@@ -223,6 +303,8 @@ export class TerminalView {
   setCommands(commands: { name: string; description?: string }[], cwd: string, additionalDirs: readonly string[] = []): void { this.commands = commands; this.setWorkspace(cwd, additionalDirs); }
   stop(): void {
     this.stopped = true;
+    this.prediction.cancel('shutdown');
+    if (this.thinkingFrame !== undefined) this.tui.cancelAnimationFrame(this.thinkingFrame);
     this.status.stop();
     this.statusCommand?.dispose();
     this.git.stop(); this.attachmentPane.dispose();
@@ -265,7 +347,9 @@ export class TerminalView {
   }
   endShell(): void { if (this.shellOutput) this.transcript.removeChild(this.shellOutput); this.shellOutput = undefined; }
   clearTranscript(): void {
-    this.transcript.clear(); if (this.tui instanceof TuiAltScreen) this.tui.scrollToBottom(); this.details = []; this.todoCards = []; this.updateExpandHint(); this.setTodos([]); this.tui.requestRender();
+    this.transcript.clear();
+    if (this.tui instanceof TuiAltScreen) { this.tui.resetTextSelection(); this.tui.scrollToBottom(); }
+    this.details = []; this.todoCards = []; this.updateExpandHint(); this.setTodos([]); this.refreshTranscript();
   }
   markdown(text: string): void {
     this.transcript.addChild(new Markdown(sanitizeTerminalText(text), 1, 0, markdownTheme)); this.tui.requestRender();
@@ -273,6 +357,16 @@ export class TerminalView {
   beginAssistant(newTurn = true): void { this.transcript.beginAssistant(newTurn); }
   delta(text: string): void { this.transcript.delta(text); this.refreshTranscript(); }
   userMessage(text: string): void { this.transcript.userMessage(text); this.refreshTranscript(); }
+  pendingSteer(text: string): (adopt?: boolean) => void {
+    const entry = new Text(chalk.dim(sanitizeTerminalText(`Steering pending · ${text}`)), 1, 0);
+    this.transcript.addChild(entry);
+    this.refreshTranscript();
+    return (adopt = false) => {
+      this.transcript.removeChild(entry);
+      if (adopt) this.userMessage(text);
+      else this.refreshTranscript();
+    };
+  }
   toolStarted(call: ToolStart): void { this.transcript.toolStarted(call); this.refreshTranscript(); }
   hideTool(agentId: string, toolCallId: string): void { this.transcript.hideTool(agentId, toolCallId); this.refreshTranscript(); }
   toolDelta(event: { agentId: string; toolCallId: string; name?: string; argumentsPart?: string }): void { this.transcript.toolDelta(event); this.refreshTranscript(); }
@@ -280,9 +374,34 @@ export class TerminalView {
   toolResult(result: { agentId: string; toolCallId: string; output: unknown; isError?: boolean }): void { if (this.updates.isDisplayed(result.agentId, result.toolCallId)) return; this.transcript.toolResult(result); this.refreshTranscript(); }
   toolProgress(agentId: string, toolCallId: string, text: string, replace = false): void { this.transcript.toolProgress(agentId, toolCallId, text, replace); this.refreshTranscript(); }
   finishTurn(agentId = 'main'): void { this.transcript.finishTurn(agentId); this.refreshTranscript(); }
+  completeTurn(reason: string, time: number, durationMs?: number): void {
+    this.transcript.finishTurn(); this.transcript.markTurnEnded(reason, time, durationMs); this.refreshTranscript();
+  }
   replayMessage(message: ContextMessage): void { this.transcript.replayMessage(message); this.refreshTranscript(); }
-  private refreshTranscript(): void { this.updateExpandHint(); this.tui.requestRender(); }
-  async copyLastAssistant(): Promise<'native' | 'osc52' | null> {
+  private refreshTranscript(): void {
+    this.updateExpandHint(); this.tui.requestRender();
+    if (this.tui.mode !== 'fullscreen' || this.stopped) return;
+    if (this.transcript.isThinking && this.thinkingFrame === undefined) {
+      this.lastThinkingFrameSecond = this.transcript.thinkingSecond;
+      this.scheduleThinkingFrame();
+    }
+    else if (!this.transcript.isThinking && this.thinkingFrame !== undefined) {
+      this.tui.cancelAnimationFrame(this.thinkingFrame); this.thinkingFrame = undefined;
+    }
+  }
+  private scheduleThinkingFrame(): void {
+    this.thinkingFrame = this.tui.requestAnimationFrame(() => {
+      this.thinkingFrame = undefined;
+      if (!this.transcript.isThinking) return;
+      const second = this.transcript.thinkingSecond;
+      if (second !== this.lastThinkingFrameSecond) {
+        this.lastThinkingFrameSecond = second;
+        this.tui.requestRender();
+      }
+      this.scheduleThinkingFrame();
+    });
+  }
+  async copyLastAssistant(): Promise<ClipboardCopyMethod | null> {
     if (!this.transcript.lastAssistantText) return null;
     return copyTextToClipboard(this.transcript.lastAssistantText);
   }
@@ -294,6 +413,9 @@ export class TerminalView {
     if (!await setTheme(config.theme, this.home)) throw new Error(`Theme not found or invalid: ${config.theme}`);
     const statusCommandChanged = config.statusLine.command !== this.preferences.statusLine.command;
     this.preferences = config;
+    this.transcript.setPreferences(config.transcript);
+    if (this.tui instanceof TuiAltScreen) this.tui.setCopyOnSelect(config.copyOnSelect);
+    this.setWorkspace(this.historyWorkspace, this.additionalDirs);
     this.editorCommand = config.editorCommand || undefined;
     this.editor.setDisablePasteBurst(config.disablePasteBurst);
     setRenderLatex(config.renderLatex); setMermaidMode(config.markdown.mermaid);
@@ -308,7 +430,9 @@ export class TerminalView {
     }
     if (this.statusPayload) this.statusCommand?.maybeRefresh(this.statusPayload);
     this.onPreferencesChanged?.(config);
-    if (config.tuiMode !== this.tui.mode) this.notice(`Terminal mode saved as ${config.tuiMode}. Restart CoderAI to switch modes; this session remains in ${this.tui.mode} mode.`);
+    if (config.tuiMode === 'fullscreen' && this.fullscreenFallback) {
+      this.notice(`Fullscreen unavailable in ${this.fullscreenFallback}. Using regular mode.`);
+    } else if (config.tuiMode !== this.tui.mode) this.notice(`Terminal mode saved as ${config.tuiMode}. Restart CoderAI to switch modes; this session remains in ${this.tui.mode} mode.`);
     this.tui.invalidate(); if (this.started) await this.refreshTheme(); this.tui.requestRender();
   }
   notifyCompletion(): void {
@@ -348,6 +472,10 @@ export class TerminalView {
   setQueue(items: readonly { text: string; attachments?: readonly string[] }[]): void {
     const lines = items.slice(0, 3).map((item, index) => `  ${index + 1}. ${item.text.replace(/\s+/g, ' ').slice(0, 100)}${item.attachments?.length ? ` (${item.attachments.length} attachments)` : ''}`);
     this.queuePane.setText(items.length ? sanitizeTerminalText(`Queued input · /queue to manage\n${lines.join('\n')}${items.length > 3 ? `\n  … ${items.length - 3} more` : ''}`) : '');
+    this.tui.requestRender();
+  }
+  setDetachHint(visible: boolean): void {
+    this.detachHint.setText(visible ? chalk.dim('Ctrl+B to move foreground work to the background') : '');
     this.tui.requestRender();
   }
   setStatus(text: string): void { this.status.setText(sanitizeTerminalText(text)); this.tui.requestRender(); }
@@ -441,15 +569,18 @@ export class TerminalView {
   async showDialog(create: (finish: (answer: string) => void) => Component, status: string, options: { onCancel?: (data: string) => void; onDismiss?: () => void; exitOnEof?: boolean } = {}): Promise<string> {
     const answer = this.dialogs.then(() => {
       if (this.stopped) return '';
+      this.prediction.cancel('dialog');
+      if (this.tui instanceof TuiAltScreen) this.tui.resetTextSelection();
       const draft = this.editor.getText();
       this.editor.setText('');
       this.setStatus(status);
       return new Promise<string>(resolve => {
         const card = create(value => this.dismissDialog(value));
         const overlay = this.tui.showOverlay(card, { width: 88, anchor: 'center', margin: 1 });
-        this.dialog = { onCancel: options.onCancel, exitOnEof: options.exitOnEof, resolve: value => {
+        this.dialog = { overlay, onCancel: options.onCancel, exitOnEof: options.exitOnEof, resolve: value => {
           options.onDismiss?.();
           overlay.hide();
+          if (this.tui instanceof TuiAltScreen) this.tui.resetTextSelection();
           if (!this.stopped) { this.tui.setFocus(this.editor); this.editor.setText(draft); }
           this.tui.requestRender();
           resolve(value);
@@ -459,9 +590,9 @@ export class TerminalView {
     this.dialogs = answer.catch(() => '');
     return answer;
   }
-  async choose(title: string, items: Choice[]): Promise<string> {
+  async choose(title: string, items: Choice[], initial?: string, preview?: (value: string, width: number) => string[]): Promise<string> {
     if (!items.length) return '';
-    return this.showDialog(finish => new ChoiceDialog(title, items, () => this.tui.terminal.rows, finish, () => this.tui.requestRender()), '↑/↓ choose · Enter select · Esc cancel');
+    return this.showDialog(finish => new ChoiceDialog(title, items, () => this.tui.terminal.rows, finish, () => this.tui.requestRender(), { initial, preview }), '↑/↓ choose · Enter select · Esc cancel');
   }
   async chooseSearchable(title: string, items: Choice[], initial?: string): Promise<string> {
     if (!items.length) return '';

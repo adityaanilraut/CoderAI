@@ -13,16 +13,17 @@ import {
   PARENT_INDEX_NAME,
   SESSION_INDEX_MANIFEST,
   SESSION_INDEX_SCHEMA_VERSION,
+  addSessionCounts,
   recencyColumn,
   sessionCollection,
   sessionCountersCollection,
   serializeSessionIndexWrite,
   withRecencyField,
-  type SessionWorkspaceCounts,
+  type SessionProjectCounts,
 } from './sessionIndexModel';
 import {
   listSessionIds,
-  listWorkspaceIds,
+  listProjectIds,
   mapBounded,
   readSessionScanCache,
   readSessionSummary,
@@ -43,6 +44,7 @@ export interface SessionIndexProjectorDeps {
   readonly queryStore: IQueryStore;
   readonly log: ILogService;
   readonly sessionsScope: string;
+  readonly primaryByWorkspace: () => Promise<Readonly<Record<string, string>>>;
 }
 
 export interface ProjectionResult {
@@ -61,6 +63,7 @@ export interface AuthoritativeScan {
   readonly counts: Map<string, { active: number; archived: number }>;
   readonly sourceSessionCount: number;
   readonly workspaceSignals?: Record<string, number>;
+  readonly primaryByWorkspace: Readonly<Record<string, string>>;
 }
 
 interface ScanSlot {
@@ -84,7 +87,9 @@ export class SessionIndexProjector {
 
   sharedScanForRead(): Promise<AuthoritativeScan> {
     const slot = this.scanSlot;
-    if (slot !== undefined && !slot.settled) return slot.promise;
+    if (slot !== undefined && (!slot.settled || Date.now() < slot.reusableUntil)) {
+      return slot.promise;
+    }
     return this.startScan();
   }
 
@@ -129,7 +134,7 @@ export class SessionIndexProjector {
       field: `custom.${PARENT_SESSION_ID_KEY}`,
     });
 
-    const { summaries, counts, sourceSessionCount, workspaceSignals } = await scan;
+    const { summaries, counts, sourceSessionCount, workspaceSignals, primaryByWorkspace } = await scan;
     await this.batchChunks(
       summaries.map((summary) => ({
         kind: 'put' as const,
@@ -147,6 +152,7 @@ export class SessionIndexProjector {
         sourceSessionCount,
         schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
         workspaceSignals,
+        workspacePrimaries: primaryByWorkspace,
       },
       epoch,
     );
@@ -183,7 +189,8 @@ export class SessionIndexProjector {
     const marks = await listDirtyMarks(storage, sessionsScope);
     const changed = dirtyMarkSessionIds(marks);
 
-    const workspaceIds = await listWorkspaceIds(storage, sessionsScope);
+    const workspaceIds = await listProjectIds(storage, sessionsScope);
+    const primaryByWorkspace = await this.deps.primaryByWorkspace();
     const authoritative = new Map<string, string>();
     const workspaceSignals: Record<string, number> = {};
     let signalsComplete = true;
@@ -214,7 +221,14 @@ export class SessionIndexProjector {
       const summary =
         workspaceId === undefined
           ? undefined
-          : await readSessionSummary(docs, sessionsScope, workspaceId, sessionId, true);
+          : await readSessionSummary(
+              docs,
+              sessionsScope,
+              workspaceId,
+              sessionId,
+              primaryByWorkspace[workspaceId],
+              true,
+            );
       if (summary === undefined) {
         if (olds.get(sessionId) !== undefined) {
           removals.push({ kind: 'delete', collection, key: sessionId });
@@ -257,15 +271,13 @@ export class SessionIndexProjector {
       const old = olds.get(sessionId);
       if (old !== undefined) bump(old.workspaceId, old.archived ? 'archived' : 'active', -1);
     }
-    const current = await queryStore.getMany<SessionWorkspaceCounts>(counters, [...deltas.keys()]);
-    const counterOps: WriteOp[] = [...deltas.entries()].map(([workspaceId, delta]) => {
-      const base = current.get(workspaceId) ?? { active: 0, archived: 0 };
-      const value: SessionWorkspaceCounts = {
-        active: Math.max(0, base.active + delta.active),
-        archived: Math.max(0, base.archived + delta.archived),
-      };
-      return { kind: 'put', collection: counters, key: workspaceId, value };
-    });
+    const current = await queryStore.getMany<SessionProjectCounts>(counters, [...deltas.keys()]);
+    const counterOps: WriteOp[] = [...deltas.entries()].map(([workspaceId, delta]) => ({
+      kind: 'put',
+      collection: counters,
+      key: workspaceId,
+      value: addSessionCounts(current.get(workspaceId), delta),
+    }));
     const totals = new Map<string, number>();
     for (const workspaceId of authoritative.values()) {
       totals.set(workspaceId, (totals.get(workspaceId) ?? 0) + 1);
@@ -284,6 +296,7 @@ export class SessionIndexProjector {
           sourceSessionCount: authoritative.size,
           schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
           workspaceSignals: signalsComplete ? workspaceSignals : undefined,
+          workspacePrimaries: primaryByWorkspace,
         },
         epoch,
       );
@@ -302,6 +315,7 @@ export class SessionIndexProjector {
 
   private async scanAuthoritative(): Promise<AuthoritativeScan> {
     const { storage, docs, sessionsScope } = this.deps;
+    const primaryByWorkspace = await this.deps.primaryByWorkspace();
     const cache = await readSessionScanCache(storage, sessionsScope);
     const nextCache = new Map<string, SessionScanCacheEntry>();
     const summaries: SessionSummary[] = [];
@@ -309,7 +323,7 @@ export class SessionIndexProjector {
     const workspaceSignals: Record<string, number> = {};
     let signalsComplete = true;
     let sourceSessionCount = 0;
-    for (const workspaceId of await listWorkspaceIds(storage, sessionsScope)) {
+    for (const workspaceId of await listProjectIds(storage, sessionsScope)) {
       const signal = await storage.mtime(sessionsScope, workspaceId);
       if (signal === undefined) signalsComplete = false;
       else workspaceSignals[workspaceId] = signal;
@@ -324,7 +338,8 @@ export class SessionIndexProjector {
           cached.ws === workspaceId &&
           cached.meta === stat.meta &&
           cached.mtimeMs === stat.mtimeMs &&
-          cached.size === stat.size;
+          cached.size === stat.size &&
+          cached.primaryDir === primaryByWorkspace[workspaceId];
         return { sessionId, stat, cached: hit ? cached : undefined };
       });
       const entry = counts.get(workspaceId) ?? { active: 0, archived: 0 };
@@ -334,13 +349,21 @@ export class SessionIndexProjector {
           nextCache.set(check.sessionId, check.cached);
           return check.cached.summary;
         }
-        const summary = await readSessionSummary(docs, sessionsScope, workspaceId, check.sessionId, true);
+        const summary = await readSessionSummary(
+          docs,
+          sessionsScope,
+          workspaceId,
+          check.sessionId,
+          primaryByWorkspace[workspaceId],
+          true,
+        );
         if (summary === undefined) return undefined;
         nextCache.set(check.sessionId, {
           ws: workspaceId,
           meta: check.stat.meta,
           mtimeMs: check.stat.mtimeMs,
           size: check.stat.size,
+          primaryDir: primaryByWorkspace[workspaceId],
           summary,
         });
         return summary;
@@ -362,6 +385,7 @@ export class SessionIndexProjector {
       counts,
       sourceSessionCount,
       workspaceSignals: signalsComplete ? workspaceSignals : undefined,
+      primaryByWorkspace,
     };
   }
 
@@ -374,7 +398,7 @@ export class SessionIndexProjector {
       kind: 'put',
       collection: counters,
       key: workspaceId,
-      value: { active: value.active, archived: value.archived } satisfies SessionWorkspaceCounts,
+      value: { active: value.active, archived: value.archived } satisfies SessionProjectCounts,
     }));
     const existing = await queryStore.listKeys(counters);
     for (const key of existing) {

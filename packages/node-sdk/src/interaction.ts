@@ -1,28 +1,35 @@
 import type { ToolInputDisplay } from '@coderai/agent-core-v2/tool/toolInputDisplay';
-import type { ContentPart } from '@coderai/kosong';
+import type { ContentPart } from '@coderai/agent-core-v2';
+import type { QuestionRequest as CoreQuestionRequest } from '@coderai/agent-core-v2/agent/interaction/question';
 
 export type {
   ApprovalDecision,
   ApprovalResponse,
+  ApprovalScope,
 } from '@coderai/agent-core-v2/agent/interaction/approval';
 export type {
   QuestionAnswerMethod,
   QuestionAnswers,
   QuestionItem,
   QuestionOption,
-  QuestionRequest,
   QuestionResponse,
   QuestionResult,
 } from '@coderai/agent-core-v2/agent/interaction/question';
 
-export type ApprovalScope = 'session';
+import type { ApprovalScope } from '@coderai/agent-core-v2/agent/interaction/approval';
 
 export interface ApprovalRequest {
+  readonly agentId?: string;
   readonly turnId?: number | undefined;
   readonly toolCallId: string;
   readonly toolName: string;
   readonly action: string;
   readonly display: ToolInputDisplay;
+  readonly persistentScopes?: readonly Exclude<ApprovalScope, 'session'>[];
+}
+
+export interface QuestionRequest extends CoreQuestionRequest {
+  readonly agentId?: string;
 }
 
 export type { UserToolRegistration } from '@coderai/agent-core-v2/agent/userTool/userTool';

@@ -30,7 +30,7 @@ import {
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
   IAgentLifecycleService,
-  IAgentProfileService,
+  IAgentLoopService,
   IEventBus,
   interactions,
   ISessionTokenCountingService,
@@ -72,8 +72,8 @@ export interface SessionEventSink {
 /**
  * The v2 approval payload (`agent-core-v2/src/agent/interaction/approval.ts` —
  * the package index exports only the service identifier, not the model). A
- * superset of v1's `ApprovalRequest`: the extra id/sessionId/agentId fields
- * are stripped when the handler is fed.
+ * superset of v1's `ApprovalRequest`: the extra id/sessionId fields are
+ * stripped when the handler is fed, while agentId remains available.
  */
 interface ApprovalInteractionPayload {
   readonly id?: string;
@@ -84,6 +84,7 @@ interface ApprovalInteractionPayload {
   readonly toolName: string;
   readonly action: string;
   readonly display: ToolInputDisplay;
+  readonly persistentScopes?: ApprovalRequest['persistentScopes'];
 }
 
 /** The v2 question payload (`agent-core-v2/src/agent/interaction/question.ts`). */
@@ -214,14 +215,12 @@ export class SessionEventWiring {
         toolName: payload.toolName,
         action: payload.action,
         display: payload.display,
+        persistentScopes: payload.persistentScopes,
         sessionId: this.session.id,
         agentId: payload.agentId ?? interactionAgentId(interaction) ?? MAIN_AGENT_ID,
       });
       interactions.respond(interaction.id, response);
-    } catch {
-      // The session scope died mid-bridge (close/reload): the parked engine
-      // request died with it, and `respond` no-ops on an unknown id anyway.
-    }
+    } catch {}
   }
 
   /**
@@ -241,9 +240,7 @@ export class SessionEventWiring {
         agentId: interactionAgentId(interaction) ?? MAIN_AGENT_ID,
       });
       interactions.respond(interaction.id, result);
-    } catch {
-      // See bridgeApproval.
-    }
+    } catch {}
   }
 
   /**
@@ -289,7 +286,7 @@ function interactionAgentId(interaction: Interaction): string | undefined {
  * wire-compatibility concerns.
  */
 function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event2<any> {
-  const profile = agent.accessor.get(IAgentProfileService) as IAgentProfileService | undefined;
+  const profile = agent.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
   const usageService = agent.accessor.get(ISessionUsageService) as ISessionUsageService | undefined;
   const tokenCounting = agent.accessor.get(ISessionTokenCountingService) as
     | ISessionTokenCountingService
@@ -297,12 +294,10 @@ function withStatusSnapshot(agent: IAgentScopeHandle, event: Event2<any>): Event
   if (profile === undefined || usageService === undefined || tokenCounting === undefined) {
     return event;
   }
-  // Externally reported context size, resolved by the `[token_counting]`
-  // strategy inside the service (`ISessionTokenCountingService.statusSize`).
   const context = agentContextOf(agent);
   const contextTokens = tokenCounting.statusSize(context);
-  const capabilities = profile.getModelCapabilities();
-  const maxContextTokens = capabilities.max_input_tokens ?? capabilities.max_context_tokens;
+  const model = profile.getModel() === '' ? undefined : profile.resolveModelContext().model;
+  const maxContextTokens = model?.maxInputSize ?? model?.maxContextSize;
   const contextUsage =
     Number.isFinite(contextTokens) &&
     maxContextTokens !== undefined &&

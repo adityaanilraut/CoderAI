@@ -1,5 +1,16 @@
+import { normalize } from 'node:path';
 import { Key, matchesKey, type Component } from '@coderai/pi-tui';
 import type { SessionSummary } from '@coderai/sdk';
+
+function workspaceRootKey(root: string): string {
+  const normalized = normalize(root).replace(/\\/g, '/');
+  const folded = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized;
+  return folded.replace(/\/+$/, '');
+}
+
+function sameDir(a: string, b: string): boolean {
+  return workspaceRootKey(a) === workspaceRootKey(b);
+}
 import type { Runtime } from '../runtime.js';
 import type { TerminalView } from './view.js';
 import { ChoiceDialog } from './dialogs.js';
@@ -24,7 +35,7 @@ export class SessionPicker implements Component {
   }
   private update(): void {
     this.picker.setNotice(`${this.state.notice ? `${this.state.notice}\n` : ''}${this.state.all ? 'All workspaces' : 'Current workspace'} · Ctrl+A switch\nCtrl+R rename · Ctrl+X delete`);
-    this.picker.setItems([...this.sessions].filter(session => this.state.all || session.workDir === this.current.workDir)
+    this.picker.setItems([...this.sessions].filter(session => this.state.all || sameDir(session.workDir, this.current.workDir))
       .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt)
       .map(session => ({ value: session.id,
         label: `${session.id === this.current.id ? '[current] ' : ''}${session.title || session.lastPrompt || '(untitled)'} · ${relativeSessionTime(session.updatedAt)}`,

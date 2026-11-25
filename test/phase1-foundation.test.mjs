@@ -26,7 +26,9 @@ await build({
     export * from './packages/agent-core-v2/src/llm-adapter/model/catalog-runtime.ts';
     export * from './packages/agent-core-v2/src/llm-adapter/provider/provider-definition.ts';
     export * from './packages/agent-core-v2/src/features/externalHooks/internal/types.ts';
-    export * from './packages/agent-core-v2/src/human/llm/requester/bases/anthropic/requester.ts';
+    export * from './packages/agent-core-v2/src/llm-adapter/model/completion-budget.ts';
+    export * from './packages/core/src/llm/builtin/protocol/anthropic/index.ts';
+    export { contentsOf } from './packages/core/src/llm/requester.ts';
     export * from './packages/agent-core-v2/src/agent/media/mediaRef.ts';
     export * from './packages/agent-core-v2/src/agent/tools/read-media-file/readMediaFileTool.ts';
     export * from './packages/klient/src/contract/agent/schemas.ts';
@@ -40,8 +42,9 @@ await build({
       export class ApiError extends Error {}
       export const clients = [];
       export class GoogleGenAI {
+        apiClient = {};
         constructor(options) { clients.push(options); }
-        models = { async generateContentStream() { return (async function* () {})(); } };
+        models = { async generateContentStream() { return (async function* () { yield { candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] }; })(); } };
       }
     ` }));
   } }, ...engineBundlePlugins()],
@@ -51,7 +54,17 @@ api.configureTextBuildWorkerRuntime(resolve('dist/text-build-worker.mjs'));
 after(() => rm(dir, { recursive: true, force: true }));
 
 const capability = { image_in: false, video_in: false, audio_in: false, thinking: false, tool_use: true, max_context_tokens: 100000 };
-const model = (protocol, options = {}) => ({ id: 'test', name: 'test-model', protocol, headers: {}, capabilities: capability, maxContextSize: 100000, ...options });
+const model = (protocol, options = {}) => ({
+  id: 'test',
+  name: 'test-model',
+  protocol,
+  headers: {},
+  endpoint: { baseUrl: options.baseUrl, headers: options.headers },
+  spec: { provider: protocol, name: options.name ?? 'test-model', capability, maxContextSize: options.maxContextSize ?? 100000 },
+  capabilities: capability,
+  maxContextSize: options.maxContextSize ?? 100000,
+  ...options,
+});
 
 test('setup saves a custom search endpoint and keeps Finish setup visible in small terminals', async () => {
   let saved;
@@ -105,15 +118,15 @@ test('Vertex provider selects Google protocol and preserves cloud options throug
   assert.equal(api.resolveModelProtocol({}, { type: 'vertexai' }), 'google-genai');
   assert.deepEqual(api.getProviderDefinition('vertexai').providerOptions, { vertexai: true });
   const registry = new api.ProtocolAdapterRegistry();
-  const resolved = registry.resolve(model('google-genai', {
+  const requester = registry.request(model('google-genai', {
     providerType: 'vertexai', baseUrl: 'https://vertex.example.test', headers: { 'x-test': 'value' },
     providerOptions: { vertexai: true, project: 'project-a', location: 'us-central1' },
   }));
   const events = [];
-  await resolved.requester.generate({ model: resolved.model }, { messages: [] }, {
+  await requester.generate({ content: { messages: [] }, profile: {} }, {
     signal: new AbortController().signal, onEvent: event => events.push(event),
   });
-  assert.ok(events.some(event => event.type === 'llm.done'), JSON.stringify(events));
+  assert.ok(events.some(event => event.type === 'llm.ended' && event.outcome?.type === 'done'), JSON.stringify(events));
   assert.deepEqual(api.clients.at(-1), {
     apiKey: undefined, vertexai: true, project: 'project-a', location: 'us-central1',
     httpOptions: { baseUrl: 'https://vertex.example.test', headers: { 'x-test': 'value' } },
@@ -121,16 +134,30 @@ test('Vertex provider selects Google protocol and preserves cloud options throug
 });
 
 test('Anthropic output budgets and metadata survive adapter resolution and request formatting', () => {
-  const resolved = new api.ProtocolAdapterRegistry().resolve(model('anthropic', {
+  const configured = model('anthropic', {
     maxOutputSize: 2345, providerOptions: { defaultMaxTokens: 2345, metadata: { user_id: 'configured-user' }, betaApi: true },
-  }));
-  const input = { model: resolved.model, messages: [], tools: [], cacheKey: 'cache-user' };
-  const request = api.prepareAnthropicRequest(input);
+  });
+  const parts = api.contentsOf(new api.ProtocolAdapterRegistry().request(configured));
+  const encodeAnthropic = ({ maxCompletionTokens, maxContextTokens, usedContextTokens } = {}) => {
+    const maxOutputTokens = api.resolveCompletionBudget({ maxOutputSize: configured.maxOutputSize, maxCompletionTokensCap: maxCompletionTokens });
+    return api.anthropicProtocol.encode({
+      model: {
+        ...parts.model,
+        spec: { ...parts.model.spec, ...(maxContextTokens === undefined ? {} : { maxContextSize: maxContextTokens }) },
+        maxOutputTokens,
+        cacheKey: 'cache-user',
+      },
+      profile: { tools: [] },
+      content: { messages: [], usedTokens: usedContextTokens },
+      options: parts.protocol.options,
+    });
+  };
+  const request = encodeAnthropic();
   assert.equal(request.params.max_tokens, 2345);
   assert.deepEqual(request.params.metadata, { user_id: 'configured-user' });
   assert.equal(request.useBetaApi, true);
-  assert.equal(api.prepareAnthropicRequest({ ...input, maxCompletionTokens: 1000 }).params.max_tokens, 1000);
-  assert.equal(api.prepareAnthropicRequest({ ...input, maxContextTokens: 100000, usedContextTokens: 99900 }).params.max_tokens, 100);
+  assert.equal(encodeAnthropic({ maxCompletionTokens: 1000 }).params.max_tokens, 1000);
+  assert.equal(encodeAnthropic({ maxContextTokens: 100000, usedContextTokens: 99900 }).params.max_tokens, 100);
 });
 
 test('all 20 engine hook events and V2 configuration domains survive SDK validation and TOML round trips', () => {
@@ -316,7 +343,7 @@ test('WebSearch works with a custom API-key endpoint and reports its status in d
   assert.match(result.stdout, /Web search: configured/);
   result = await f.run(['--trust', '--yolo', '--json', '-p', 'Search for a local test']);
   assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(searchRequests, [{ body: { text_query: 'local test' }, authorization: 'Bearer search-test-secret' }]);
+  assert.deepEqual(searchRequests, [{ body: { text_query: 'local test', search_mode: 'links' }, authorization: 'Bearer search-test-secret' }]);
   assert.ok(f.requests[0].tools.some(tool => tool.function.name === 'WebSearch'));
   assert.match(result.stdout, /Local result/);
   assert.doesNotMatch(result.stdout + result.stderr, /search-test-secret/);

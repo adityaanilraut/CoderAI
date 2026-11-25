@@ -1,4 +1,4 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { isDraft, original, type Draft } from 'immer';
 import { z } from 'zod';
 
@@ -22,6 +22,7 @@ const backupEntrySchema = z.object({
   size: z.number().optional(),
   oversize: z.boolean().optional(),
   mtimeMs: z.number().optional(),
+  environmentId: z.string().optional(),
 });
 
 const fileHistoryTrackedSchema = z.object({

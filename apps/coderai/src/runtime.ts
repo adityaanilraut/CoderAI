@@ -12,7 +12,7 @@ import {
 } from '@coderai/sdk';
 
 export class ModelSetupRequired extends Error {}
-type PromptDispatch = (session: Session, promptId: string, signal: AbortSignal) => Promise<void>;
+type PromptDispatch = (session: Session, promptId: string, signal: AbortSignal) => Promise<unknown>;
 export interface RuntimeOptions {
   cwd: string;
   interactive?: boolean;
@@ -243,6 +243,9 @@ export class Runtime {
     return new Promise<string>((resolveTurn, reject) => {
       let activeTurn: number | undefined;
       let primaryTurn: number | undefined;
+      let steeredPending = false;
+      let goalOutcomePending = false;
+      let goalOutcomePromptId: string | undefined;
       let goal: GoalSnapshot | null | undefined = initialGoal;
       let lastReason: string | undefined;
       const taskIds = new Set<string>();
@@ -287,8 +290,15 @@ export class Runtime {
           const isGoalContinuation = goal?.status === 'active' && primaryTurn !== undefined &&
             origin?.kind === 'system_trigger' && origin.name === 'goal_continuation' && origin.goalId === goal.goalId;
           const isBackgroundContinuation = checkingBackground && origin?.kind === 'task' && taskIds.has(origin.taskId);
-          if (isPrimary || isGoalContinuation || isBackgroundContinuation) {
+          const isSteeredContinuation = steeredPending && primaryTurn !== undefined && origin?.kind === 'user';
+          const isGoalOutcomeContinuation = goalOutcomePromptId !== undefined && event.promptId === goalOutcomePromptId;
+          if (isPrimary || isGoalContinuation || isBackgroundContinuation || isSteeredContinuation || isGoalOutcomeContinuation) {
             if (isPrimary) primaryTurn = event.turnId;
+            if (isSteeredContinuation) steeredPending = false;
+            if (isGoalOutcomeContinuation) {
+              goalOutcomePending = false;
+              goalOutcomePromptId = undefined;
+            }
             activeTurn = event.turnId;
             if (completionTimer !== undefined) clearTimeout(completionTimer);
             completionTimer = undefined;
@@ -301,6 +311,9 @@ export class Runtime {
           const owned = goal != null && (event.snapshot?.goalId ?? event.goalId) === goal.goalId;
           onEvent(event, owned);
           if (!owned) return;
+          if (activeTurn !== undefined && (event.snapshot?.status === 'complete' || event.snapshot?.status === 'blocked')) {
+            goalOutcomePending = true;
+          }
           if (event.snapshot !== null) goal = event.snapshot;
           else if (goal?.status === 'active') goal = null;
           if (activeTurn === undefined && lastReason !== undefined && goal?.status !== 'active') complete(lastReason);
@@ -309,6 +322,18 @@ export class Runtime {
         const isPromptOutcome = (event.type === 'prompt.completed' || event.type === 'prompt.aborted') && event.promptId === promptId;
         const owned = isPromptOutcome || (activeTurn !== undefined && (!('turnId' in event) || event.turnId === activeTurn));
         onEvent(event, owned);
+        if (owned && event.type === 'turn.step.interrupted' && event.reason === 'steered') {
+          steeredPending = true;
+        }
+        if (owned && goalOutcomePending && event.type === 'prompt.queued' && event.content.length === 0) {
+          goalOutcomePromptId = event.promptId;
+        }
+        if (event.type === 'prompt.aborted' && goalOutcomePromptId !== undefined && event.promptId === goalOutcomePromptId && activeTurn === undefined) {
+          goalOutcomePending = false;
+          goalOutcomePromptId = undefined;
+          complete(lastReason ?? 'completed');
+          return;
+        }
         if (isPromptOutcome && primaryTurn === undefined) {
           const reason = event.type === 'prompt.aborted' ? 'cancelled' : event.reason ?? 'failed';
           if (goal?.status === 'active') {
@@ -318,6 +343,13 @@ export class Runtime {
         }
         if (event.type !== 'turn.ended' || !owned) return;
         activeTurn = undefined;
+        if ((steeredPending || (goalOutcomePromptId !== undefined && event.reason === 'completed')) && event.continuation === 'turn') {
+          lastReason = event.reason;
+          return;
+        }
+        steeredPending = false;
+        goalOutcomePending = false;
+        goalOutcomePromptId = undefined;
         const cappedGoal = goal?.status === 'active' && event.reason === 'failed' &&
           (event.interruptReason === 'max_steps' || event.error?.code === 'loop.max_steps_exceeded');
         lastReason = cappedGoal ? 'completed' : event.reason;

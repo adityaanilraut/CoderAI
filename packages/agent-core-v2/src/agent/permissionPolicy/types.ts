@@ -1,3 +1,5 @@
+import type { ApprovalResponse } from '#/agent/interaction/approval';
+export type { ApprovalResponse } from '#/agent/interaction/approval';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type { ExecutableToolResult } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
@@ -12,13 +14,6 @@ export interface ApprovalRequest {
   toolName: string;
   action: string;
   display: ToolInputDisplay;
-}
-
-export interface ApprovalResponse {
-  decision: 'approved' | 'rejected' | 'cancelled';
-  scope?: 'session';
-  feedback?: string;
-  selectedLabel?: string;
 }
 
 export interface PermissionData {

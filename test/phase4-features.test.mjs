@@ -45,7 +45,7 @@ function commandHost(choices = []) {
   return { runtime, view, status, config, calls, messages };
 }
 
-test('TUI preferences round-trip every Phase 4 field, merge concurrent saves and preserve Phase 3/unknown keys', async t => {
+test('TUI preferences round-trip settings, merge concurrent saves and preserve unknown keys', async t => {
   const home = await temp(t);
   await writeFile(join(home, 'tui.toml'), 'future = "preserved"\nauto_session_title = false\n[editor]\nfuture = 1\n');
   await Promise.all([
@@ -53,7 +53,15 @@ test('TUI preferences round-trip every Phase 4 field, merge concurrent saves and
     saveTuiConfig(home, { editor: { command: 'vim -f' }, notifications: { enabled: false, notification_condition: 'always' }, markdown: { mermaid: 'off' }, status_line: { items: ['cwd', 'model'], command: 'echo custom' } }),
     saveAutoSessionTitle(home, true),
   ]);
-  assert.deepEqual(await loadTuiConfig(home), { theme: 'light', tuiMode: 'fullscreen', renderLatex: false, disablePasteBurst: true, autoSessionTitle: true, editorCommand: 'vim -f', notifications: { enabled: false, condition: 'always' }, markdown: { mermaid: 'off' }, statusLine: { items: ['cwd', 'model'], command: 'echo custom' } });
+  assert.deepEqual(await loadTuiConfig(home), {
+    followUpBehavior: 'queue',
+    copyOnSelect: true,
+    transcript: { toolCallDensity: 'balanced', thinking: 'grouped' },
+    completion: { showHidden: false, followGitignore: true },
+    theme: 'light', tuiMode: 'fullscreen', renderLatex: false, disablePasteBurst: true, autoSessionTitle: true,
+    editorCommand: 'vim -f', notifications: { enabled: false, condition: 'always' }, markdown: { mermaid: 'off' },
+    statusLine: { items: ['cwd', 'model'], command: 'echo custom' },
+  });
   assert.match(await readFile(join(home, 'tui.toml'), 'utf8'), /future = "preserved"/);
   await writeFile(join(home, 'tui.toml'), 'auto_session_title = "no"');
   await assert.rejects(saveAutoSessionTitle(home, true), /Invalid TUI config/);
@@ -113,7 +121,10 @@ test('permission defaults require a scope choice; secondary aliases preserve and
   assert.deepEqual(h.calls, [['config', { defaultPermissionMode: 'yolo' }], ['permission', 'yolo']]);
   await api.command(h.runtime, h.view, '/subagent-model two');
   assert.deepEqual(h.calls.at(-1), ['config', { secondaryModel: { defaultModel: 'two', models: { one: 'first', two: '' } } }]);
-  await assert.rejects(api.command(h.runtime, h.view, '/secondary-model primary'), /reserved/);
+  await assert.rejects(api.command(h.runtime, h.view, '/secondary-model primary'), /Unknown saved model alias/);
+  h.config.models.primary = { provider: 'p', model: 'primary-model' };
+  await api.command(h.runtime, h.view, '/secondary-model primary');
+  assert.deepEqual(h.calls.at(-1), ['config', { secondaryModel: { defaultModel: 'primary', models: { one: 'first', primary: '' } } }]);
 });
 
 test('NotifyUser commits successful deliveries only, handles children and resets on session switch', () => {
@@ -229,7 +240,7 @@ test('real engine: all requested experiments are inspectable and compaction flag
   const runtime = new api.Runtime({ home: f.home, cwd: f.cwd, trust: true }); t.after(() => runtime.close());
   await runtime.harness.setConfig({ providers: { local: { type: 'openai', baseUrl: f.env.CODERAI_MODEL_BASE_URL, apiKey: 'test' } }, models: { local: { provider: 'local', model: 'fixture-model', maxContextSize: 131072 } }, defaultModel: 'local', watch: { enabled: false }, database: { search: false } });
   const features = await runtime.harness.getExperimentalFeatures();
-  for (const id of ['tower', 'notify_user', 'tool-select', 'subagent_fork', 'wait_for', 'full_compaction']) assert.ok(features.some(feature => feature.id === id), id);
+  for (const id of ['tower', 'notify_user', 'prompt_prediction', 'wait_for', 'full_compaction']) assert.ok(features.some(feature => feature.id === id), id);
   assert.equal(features.find(feature => feature.id === 'full_compaction').enabled, true);
   await runtime.trust(async () => true); const session = await runtime.open();
   await runtime.harness.setConfig({ experimental: { full_compaction: false } }); await session.reloadSession();
@@ -299,4 +310,34 @@ test('real CLI: headless runs do not advertise NotifyUser even when its flag is 
   const result = await f.run(['--trust', '-p', 'Inspect available tools.']);
   assert.equal(result.code, 0, result.stderr);
   assert.ok(f.requests.length); assert.ok(!f.requests.at(-1).tools.some(tool => tool.function.name === 'NotifyUser'));
+});
+
+test('untrusted SDK sessions ignore project permission rules and reject writing a project approval', { timeout: 20000 }, async t => {
+  const { access, mkdir, realpath } = await import('node:fs/promises');
+  const f = await fixture(); t.after(f.cleanup);
+  const runtime = new api.Runtime({ home: f.home, cwd: f.cwd, interactive: true });
+  t.after(() => runtime.close());
+  await runtime.harness.setConfig({
+    providers: { local: { type: 'openai', baseUrl: f.env.CODERAI_MODEL_BASE_URL, apiKey: 'test' } },
+    models: { local: { provider: 'local', model: 'fixture-model', maxContextSize: 131072 } },
+    defaultModel: 'local',
+  });
+  const cwd = await realpath(f.cwd);
+  const target = join(cwd, 'phase2-project.txt');
+  const configPath = join(cwd, '.coderai', 'local.toml');
+  await mkdir(join(cwd, '.coderai'), { mode: 0o700 });
+  const existing = `[[permission.rules]]\ndecision = "allow"\nscope = "project"\npattern = "Write(${target})"\n`;
+  await writeFile(configPath, existing, { mode: 0o600 });
+  assert.equal((await runtime.harness.getWorkspaceTrustInfo(cwd)).trusted, false);
+  // Use the SDK directly to exercise core trust enforcement under the CLI gate.
+  runtime.session = await runtime.harness.createSession({ workDir: cwd });
+  let approval;
+  await runtime.run('SCENARIO phase2-scope-project', () => {}, request => {
+    approval = request;
+    return { decision: 'approved', scope: 'project' };
+  });
+  assert.equal(approval.toolName, 'Write');
+  assert.deepEqual(approval.persistentScopes, ['user']);
+  await assert.rejects(access(target), { code: 'ENOENT' });
+  assert.equal(await readFile(configPath, 'utf8'), existing);
 });

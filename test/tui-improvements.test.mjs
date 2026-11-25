@@ -73,7 +73,7 @@ test('activity follows foreground tools and ignores subagents and open dialogs',
   activity.handle({ ...main, type: 'tool.call.started', toolCallId: 'test', name: 'Bash', description: 'Running tests', display: { kind: 'command', command: 'bun test' } });
   activity.handle({ ...main, type: 'tool.result', toolCallId: 'read' });
   assert.deepEqual(calls.at(-1), ['Running tests', '$ bun test']);
-  activity.handle({ ...main, type: 'tool.progress', toolCallId: 'test', update: { text: '3 tests passed' } });
+  activity.handle({ ...main, type: 'tool.updated', toolCallId: 'test', taskId: 'task-1', status: 'running', fields: { status: '3 tests passed' } });
   assert.deepEqual(calls.at(-1), ['Running tests', '3 tests passed']);
   const count = calls.length;
   activity.handle({ ...main, agentId: 'worker', type: 'thinking.delta', delta: 'thought' });

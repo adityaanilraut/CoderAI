@@ -10,7 +10,7 @@ import { CronErrors } from '#/features/cron/errors';
 import { DebugErrors } from '#/debug/errors';
 import { EventErrors } from '#/app/event/errors';
 import { FileErrors } from '#/app/file/fileService';
-import { FsErrors } from '#/workspace/workspaceFs/internal/errors';
+import { FsErrors } from '#/project/projectFs/internal/errors';
 import { FullCompactionErrors } from '#/agent/fullCompaction/errors';
 import { GoalErrors } from '#/features/goal/errors';
 import { LoopErrors } from '#/agent/loop/errors';
@@ -30,7 +30,7 @@ import { StorageErrors } from '#/persistence/interface/storage';
 import { UsageErrors } from '#/agent/usage/errors';
 import { WebErrors } from '#/app/web/errors';
 import { WireErrors } from '#/wire/errors';
-import { WorkspaceErrors } from '#/app/workspace/errors';
+import { ProjectErrors } from '#/app/project/errors';
 
 export * from '#/_base/errors/codes';
 export * from '#/_base/errors/errorMessage';
@@ -46,7 +46,7 @@ export { CapabilityErrors } from '#/app/capability/errors';
 export { CronErrors } from '#/features/cron/errors';
 export { DebugErrors } from '#/debug/errors';
 export { FileErrors } from '#/app/file/fileService';
-export { FsErrors } from '#/workspace/workspaceFs/internal/errors';
+export { FsErrors } from '#/project/projectFs/internal/errors';
 export { FullCompactionErrors } from '#/agent/fullCompaction/errors';
 export { GoalErrors } from '#/features/goal/errors';
 export { LoopErrors } from '#/agent/loop/errors';
@@ -65,7 +65,7 @@ export { StorageErrors } from '#/persistence/interface/storage';
 export { UsageErrors } from '#/agent/usage/errors';
 export { WebErrors } from '#/app/web/errors';
 export { WireErrors } from '#/wire/errors';
-export { WorkspaceErrors } from '#/app/workspace/errors';
+export { ProjectErrors } from '#/app/project/errors';
 export { EventErrors } from '#/app/event/errors';
 export { StateErrors } from '#/state/errors';
 
@@ -99,7 +99,7 @@ export const ErrorCodes = {
   ...UsageErrors.codes,
   ...WebErrors.codes,
   ...WireErrors.codes,
-  ...WorkspaceErrors.codes,
+  ...ProjectErrors.codes,
   ...EventErrors.codes,
   ...StateErrors.codes,
 } as const;
@@ -139,8 +139,10 @@ export type KimiErrorCode =
   | 'agent.not_a_subagent'
   | 'agent.not_owned'
   | 'agent.type_not_allowed'
+  | 'agent.not_closable'
   | 'agent.max_tokens_exceeded'
   | 'turn.agent_busy'
+  | 'turn.not_continuable'
   | 'goal.already_exists'
   | 'goal.not_found'
   | 'goal.objective_empty'
@@ -189,6 +191,7 @@ export type KimiErrorCode =
   | 'message.not_found'
   | 'plugin.not_found'
   | 'plugin.load_failed'
+  | 'plugin.catalog_changed'
   | 'request.invalid'
   | 'request.work_dir_required'
   | 'request.prompt_input_empty'
@@ -230,6 +233,7 @@ export type KimiErrorCode =
   | 'wire.cycle'
   | 'wire.unknown_record'
   | 'wire.migration_missing'
+  | 'wire.version_too_low'
   | 'cron.expression_invalid'
   | 'web.invalid_url'
   | 'web.private_address'

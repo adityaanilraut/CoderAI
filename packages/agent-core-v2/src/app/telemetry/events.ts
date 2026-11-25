@@ -1,5 +1,7 @@
+import type { DegradedLocation } from '#/app/git/workTree';
+import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
 import type { TowerExitReason } from '#/features/tower/tower';
-import type { SessionCloseReason } from '#/workspace/sessionLifecycle/sessionLifecycle';
+import type { SessionCloseReason } from '#/project/sessionLifecycle/sessionLifecycle';
 
 import type { TelemetryPrimitive } from './telemetry';
 
@@ -72,7 +74,7 @@ export interface TurnInterruptedEvent {
   provider_type?: string;
   protocol?: string;
   thinking_effort?: string;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface TurnEndedEvent {
@@ -84,23 +86,51 @@ export interface TurnEndedEvent {
   provider_type?: string;
   protocol?: string;
   thinking_effort?: string;
-  trace_id?: string;
+  request_id?: string;
   enabled_plugins?: string;
 }
 
 export interface PromptCacheProbeEvent {
-  source: 'fork';
-  turn_id: number;
+  source: 'fork' | 'compaction';
+  turn_id?: number;
   provider_type?: string;
   protocol?: string;
-  input_tokens: number;
-  input_cache_read: number;
-  input_cache_creation: number;
-  output_tokens: number;
-  tools_match?: boolean;
-  system_prompt_match?: boolean;
-  parent_input_tokens?: number;
-  parent_request_gap_ms?: number;
+  input_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  output_tokens?: number;
+  cache_hit_rate?: number;
+}
+
+export interface CacheBreakDetectedEvent {
+  request_kind?: string;
+  turn_id?: number;
+  step_no?: number;
+  trace_id?: string;
+  prev_request_kind?: string;
+  prev_turn_id?: number;
+  prev_step_no?: number;
+  prev_trace_id?: string;
+  prev_model: string;
+  curr_model: string;
+  prev_effort: string;
+  curr_effort: string;
+  prev_input_cache_read: number;
+  curr_input_cache_read: number;
+  prev_input_other: number;
+  curr_input_other: number;
+  prev_output: number;
+  curr_output: number;
+  prev_input_cache_creation: number;
+  curr_input_cache_creation: number;
+  prev_total_tokens: number;
+  cache_reuse_ratio: number;
+  cache_read_drop_ratio?: number;
+  tools_match: boolean;
+  system_prompt_match: boolean;
+  history_prefix_match: boolean;
+  gap_ms: number;
+  interval_ms: number;
 }
 
 export type ToolCallOutcome = 'success' | 'error' | 'cancelled';
@@ -113,7 +143,7 @@ export interface ToolCallEvent {
   duration_ms: number;
   dup_type: 'normal' | 'same_step' | 'cross_step';
   error_type?: 'cancelled' | 'error';
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ApiErrorEvent {
@@ -129,7 +159,7 @@ export interface ApiErrorEvent {
   turn_id?: number;
   request_kind?: string;
   step_no?: number;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface SkillInvokedEvent {
@@ -147,7 +177,7 @@ export interface InputSteerEvent {
 
 export interface CancelEvent {
   from: 'streaming' | 'compacting';
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ConversationUndoEvent {
@@ -171,6 +201,15 @@ export interface PermissionPolicyDecisionEvent {
   tool_name: string;
   permission_mode: TelemetryPermissionMode;
   decision: 'approve' | 'deny' | 'ask';
+  command_family?: string;
+  command_count?: number;
+  executable_name?: string;
+  read_only_rejection?:
+    | 'parse_failed'
+    | 'unsupported_structure'
+    | 'unsupported_command'
+    | 'unsafe_arguments'
+    | 'path_check_failed';
   [key: string]: TelemetryPrimitive;
 }
 
@@ -185,7 +224,7 @@ export interface PermissionApprovalResultEvent {
   duration_ms: number;
   session_cache_written: boolean;
   has_feedback: boolean;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface PlanSubmittedEvent {
@@ -205,7 +244,7 @@ export interface PlanResolvedEvent {
 
 export interface TowerModeEnterEvent {
   outcome: 'entered' | 'rejected';
-  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'owned-by-live-session';
+  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'tools-disabled' | 'owned-by-live-session';
 }
 
 export interface TowerModeExitEvent {
@@ -234,6 +273,34 @@ export interface PluginToggleEvent {
   enabled_plugins?: string;
 }
 
+export interface PredictionRequestedEvent {
+  prediction_id: string;
+  turn_id: number;
+}
+
+export interface PredictionGeneratedEvent {
+  prediction_id: string;
+  turn_id: number;
+  status: 'generated' | 'empty' | 'invalid' | 'tool_call' | 'timeout' | 'cancelled' | 'stale' | 'error';
+  reason?: PromptPredictionCancelReason;
+  duration_ms: number;
+  prediction_chars?: number;
+  input_tokens?: number;
+  input_other?: number;
+  output_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  cache_read_pct?: number;
+  ttft_ms?: number;
+  stream_duration_ms?: number;
+  request_build_ms?: number;
+  server_first_token_ms?: number;
+  server_decode_ms?: number;
+  client_consume_ms?: number;
+  client_blocked_ms?: number;
+  request_id?: string;
+}
+
 export interface CompactionFinishedEvent {
   turn_id?: number;
   source: 'manual' | 'auto';
@@ -249,7 +316,7 @@ export interface CompactionFinishedEvent {
   output_tokens?: number;
   input_cache_read?: number;
   input_cache_creation?: number;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface CompactionFailedEvent {
@@ -261,7 +328,7 @@ export interface CompactionFailedEvent {
   retry_count: number;
   thinking_effort: string;
   error_type: string;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ContextProjectionRepairedEvent {
@@ -307,13 +374,13 @@ export interface ThinkingToggleEvent {
 }
 
 export interface QuestionDismissedEvent {
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface QuestionAnsweredEvent {
   answered: number;
   method?: 'enter' | 'space' | 'number_key';
-  trace_id?: string;
+  request_id?: string;
 }
 
 export type TelemetryGoalActor = 'user' | 'model' | 'runtime' | 'system';
@@ -356,7 +423,7 @@ export interface ToolCallDedupDetectedEvent {
   tool_name: string;
   dup_type: 'same_step' | 'cross_step';
   args_hash: string;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ToolCallRepeatEvent {
@@ -364,7 +431,7 @@ export interface ToolCallRepeatEvent {
   tool_name: string;
   repeat_count: number;
   action: 'none' | 'r1' | 'r2' | 'r3' | 'stop';
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ToolCallTurnRepeatEvent {
@@ -374,19 +441,14 @@ export interface ToolCallTurnRepeatEvent {
   tool_name: string;
   turn_repeat_count: number;
   args_hash: string;
-  trace_id?: string;
-}
-
-export interface ToolCallRepeatHandoffEvent {
-  turn_id?: number;
-  outcome: 'text' | 'vetoed';
+  request_id?: string;
 }
 
 export interface AgentsMdReminderShownEvent {
   turn_id: number;
   tool_name: string;
   reminded_count: number;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface NotifyUserNudgeShownEvent {
@@ -448,12 +510,11 @@ export interface FsSuggestNodeFallbackEvent {
 export interface SubagentCreatedEvent {
   subagent_name: string;
   run_in_background: boolean;
-  fork: boolean;
   agent_id: string;
   parent_agent_id: string;
   parent_tool_call_id: string;
   model?: string;
-  model_source?: 'forced' | 'primary_override' | 'inherited' | 'secondary_pool';
+  model_source?: 'inherited' | 'secondary_pool';
 }
 
 export interface McpConnectedEvent {
@@ -543,6 +604,25 @@ export interface SessionStartedEvent {
   experimental_flags: string;
 }
 
+export interface SessionTitleGenerationFinishedEvent {
+  trigger: 'auto' | 'manual';
+  source: 'user_prompts' | 'first_turn' | 'digest';
+  outcome: 'success' | 'unavailable' | 'error';
+  duration_ms: number;
+  reason?:
+    | 'custom_title'
+    | 'no_agent'
+    | 'no_input'
+    | 'provider_unavailable'
+    | 'token_unavailable'
+    | 'oauth_unavailable'
+    | 'request_failed'
+    | 'unexpected';
+  error_type?: string;
+  title_chars?: number;
+  title_outcome?: 'ok' | 'truncated';
+}
+
 export interface SessionLoadFailedEvent {
   reason: string;
 }
@@ -628,15 +708,49 @@ export interface SessionIndexMirrorGiveUpEvent {
   consecutive_failures: number;
 }
 
-export interface WorkspaceTrustChangedEvent {
+export interface ProjectLocateDegradedEvent {
+  reason: DegradedLocation['reason'];
+}
+
+export interface ProjectTrustChangedEvent {
   trusted: boolean;
 }
 
-export interface WorkspaceTrustReadFailedEvent {
+export interface ProjectTrustReadFailedEvent {
   error_type: string;
 }
 
 export const telemetryEventDefinitions = {
+  environment_connected: defineTelemetryEvent<{
+    environment_type: 'ssh' | 'docker' | 'command';
+    duration_ms: number;
+    outcome: 'ok' | 'error' | 'cancelled';
+    error_type?: 'missing' | 'timeout' | 'incompatible' | 'other';
+    is_reconnect: boolean;
+  }>({
+    owner: 'kimi-code',
+    comment: 'A physical remote environment connection attempt settles.',
+    properties: {
+      environment_type: 'Launcher type',
+      duration_ms: 'Connection attempt duration in milliseconds',
+      outcome: 'Connection attempt outcome',
+      error_type: 'Bounded handshake failure category',
+      is_reconnect: 'Whether this launcher previously connected successfully',
+    },
+  }),
+  environment_disconnected: defineTelemetryEvent<{
+    environment_type: 'ssh' | 'docker' | 'command';
+    uptime_ms: number;
+    reason: 'eof' | 'pipe_error' | 'protocol_error' | 'client_closed' | 'liveness' | 'other';
+  }>({
+    owner: 'kimi-code',
+    comment: 'An established remote environment connection unexpectedly closes.',
+    properties: {
+      environment_type: 'Launcher type',
+      uptime_ms: 'Established connection duration in milliseconds',
+      reason: 'Bounded connection close category',
+    },
+  }),
   wire_plan_revision_migrated: defineAgentTelemetryEvent<WirePlanRevisionMigratedEvent>({
     owner: 'kimi-code',
     comment: 'A legacy plan revision wire record is normalized during restore.',
@@ -670,7 +784,7 @@ export const telemetryEventDefinitions = {
       provider_type: 'Provider protocol type',
       protocol: 'Request protocol',
       thinking_effort: 'Effective thinking effort the turn ran with',
-      trace_id:
+      request_id:
         'Trace id of the most recent LLM request in this turn (the failed request when the turn errored); absent for non-Kimi protocols',
     },
   }),
@@ -686,7 +800,7 @@ export const telemetryEventDefinitions = {
       provider_type: 'Provider protocol type',
       protocol: 'Request protocol',
       thinking_effort: 'Effective thinking effort the turn ran with',
-      trace_id:
+      request_id:
         'Trace id of the most recent LLM request in this turn; absent for non-Kimi protocols',
       enabled_plugins:
         'Comma-separated sorted ids of enabled, loaded plugins when the turn ends; empty string for a known empty set, absent when no plugin snapshot is available',
@@ -694,25 +808,55 @@ export const telemetryEventDefinitions = {
   }),
   prompt_cache_probe: defineAgentTelemetryEvent<PromptCacheProbeEvent>({
     owner: 'kimi-code',
-    comment:
-      'An agent whose first request is expected to hit the prompt cache reports that request\'s cache usage and how its prefix compares with the last turn request the parent agent completed before the fork.',
+    comment: 'A fork or compaction request reports the cache usage of its own response.',
     properties: {
       source: 'Why a cache hit was expected for this request',
-      turn_id: 'Per-agent turn index of the probed request',
+      turn_id: 'Per-agent turn index of the probed request; absent for manual compaction between turns',
       provider_type: 'Provider protocol type',
       protocol: 'Request protocol',
-      input_tokens: 'Total input tokens of the probed request (other + cache read + cache creation)',
-      input_cache_read: 'Cache-read input tokens of the probed request',
-      input_cache_creation: 'Cache-creation input tokens of the probed request',
-      output_tokens: 'Output tokens of the probed request',
-      tools_match:
-        "Whether the provider-visible tool table hash equals the parent's; absent when the parent completed no turn request before the fork, or its context was rewritten (undo, compaction) after the last one",
-      system_prompt_match:
-        "Whether the system prompt hash equals the parent's; absent when the parent completed no turn request before the fork, or its context was rewritten (undo, compaction) after the last one",
-      parent_input_tokens:
-        "Total input tokens of the parent's last completed turn request before the fork, i.e. the prefix this request could read from the cache; absent when there is none, or the parent's context was rewritten (undo, compaction) after it",
-      parent_request_gap_ms:
-        "Milliseconds from the parent's last completed turn request finishing to the probed request starting; absent when the parent completed no turn request before the fork, or its context was rewritten (undo, compaction) after the last one",
+      input_tokens:
+        'Total input tokens of the probed request (other + cache read + cache creation); absent without response usage',
+      input_cache_read: 'Cache-read input tokens of the probed request; absent without response usage',
+      input_cache_creation:
+        'Cache-creation input tokens of the probed request; absent without response usage',
+      output_tokens: 'Output tokens of the probed request; absent without response usage',
+      cache_hit_rate:
+        'Cache-read tokens divided by total input tokens; absent without response usage or when total input is zero',
+    },
+  }),
+  cache_break_detected: defineAgentTelemetryEvent<CacheBreakDetectedEvent>({
+    owner: 'kimi-code',
+    comment: "A completed request's cache read drops sharply or reuses too little of the previous request's full token history.",
+    properties: {
+      request_kind: "Request source vocabulary: 'turn' for turn requests, the operation's requestKind otherwise",
+      turn_id: 'Per-agent turn index of the current request when available',
+      step_no: 'Step index of the current request when available',
+      trace_id: 'Trace id of the current request; absent for non-Kimi protocols',
+      prev_request_kind: 'Request source vocabulary of the actual baseline request',
+      prev_turn_id: 'Per-agent turn index of the actual baseline request when available',
+      prev_step_no: 'Step index of the actual baseline request when available',
+      prev_trace_id: 'Trace id of the actual baseline request; absent for non-Kimi protocols',
+      prev_model: 'Model alias of the baseline request',
+      curr_model: 'Model alias of the current request',
+      prev_effort: 'Thinking effort of the baseline request',
+      curr_effort: 'Thinking effort of the current request',
+      prev_input_cache_read: 'Cache-read input tokens of the baseline request',
+      curr_input_cache_read: 'Cache-read input tokens of the current request',
+      prev_input_other: 'Other input tokens of the baseline request',
+      curr_input_other: 'Other input tokens of the current request',
+      prev_output: 'Output tokens of the baseline request',
+      curr_output: 'Output tokens of the current request',
+      prev_input_cache_creation: 'Cache-creation input tokens of the baseline request',
+      curr_input_cache_creation: 'Cache-creation input tokens of the current request',
+      prev_total_tokens: 'All input and output tokens of the baseline request',
+      cache_reuse_ratio: 'Current cache-read tokens divided by all baseline input and output tokens',
+      cache_read_drop_ratio:
+        'Cache-read token drop from baseline to current request, divided by baseline cache-read tokens; absent when baseline cache read is zero',
+      tools_match: 'Whether the current request sent the same tool definitions as the baseline request',
+      system_prompt_match: 'Whether the current request sent the same system prompt as the baseline request',
+      history_prefix_match: "Whether the current request's history starts with the baseline request's full history",
+      gap_ms: 'Milliseconds from the baseline request finishing to the current request starting',
+      interval_ms: 'Milliseconds from the baseline request finishing to the current request finishing',
     },
   }),
   tool_call: defineAgentTelemetryEvent<ToolCallEvent>({
@@ -726,7 +870,7 @@ export const telemetryEventDefinitions = {
       duration_ms: 'Wall-clock execution time in milliseconds',
       dup_type: 'Whether the call was a duplicate within the same step or across steps',
       error_type: 'Error category when the call failed',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
     },
   }),
@@ -746,7 +890,7 @@ export const telemetryEventDefinitions = {
       turn_id: 'Per-agent turn index when the request belongs to a turn; omitted for out-of-turn operations',
       request_kind: "Request source vocabulary: 'turn' for turn requests, the operation's requestKind (e.g. 'full_compaction') otherwise",
       step_no: 'Step index within the turn, when the request belongs to a turn step',
-      trace_id:
+      request_id:
         'Trace id of the failed request, from its response headers or its error response; absent when the failure happened before any response headers arrived (network errors, local aborts), and for non-Kimi protocols',
     },
   }),
@@ -775,7 +919,7 @@ export const telemetryEventDefinitions = {
     comment: 'The user cancels ongoing work.',
     properties: {
       from: 'What was running when cancelled',
-      trace_id:
+      request_id:
         'Trace id of the in-flight request, or of the most recent request between steps; absent for non-Kimi protocols',
     },
   }),
@@ -806,6 +950,10 @@ export const telemetryEventDefinitions = {
       tool_name: 'Tool being gated',
       permission_mode: 'Active permission mode',
       decision: 'Policy decision',
+      command_family: 'Approved read-only command family, with a supported subcommand when available; multiple for compound commands',
+      command_count: 'Number of commands in an approved compound read-only invocation',
+      executable_name: 'Normalized executable basename considered by read-only analysis',
+      read_only_rejection: 'Coarse reason static read-only analysis did not approve the command',
     },
   }),
   permission_approval_result: defineAgentTelemetryEvent<PermissionApprovalResultEvent>({
@@ -822,7 +970,7 @@ export const telemetryEventDefinitions = {
       duration_ms: 'Time the approval took in milliseconds',
       session_cache_written: 'Whether a session approval rule was cached',
       has_feedback: 'Whether the user attached feedback',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the gated tool call; absent for non-Kimi protocols',
     },
   }),
@@ -900,6 +1048,40 @@ export const telemetryEventDefinitions = {
         'Comma-separated sorted ids of enabled, loaded plugins after the toggle commits; empty string for a known empty set',
     },
   }),
+  prediction_requested: defineAgentTelemetryEvent<PredictionRequestedEvent>({
+    owner: 'kimi-code',
+    comment: 'A side-channel next-prompt prediction request starts.',
+    properties: {
+      prediction_id: 'Caller-generated prediction identifier; contains no prompt content',
+      turn_id: 'Completed main-agent turn used as the prediction source',
+    },
+  }),
+  prediction_generated: defineAgentTelemetryEvent<PredictionGeneratedEvent>({
+    owner: 'kimi-code',
+    comment: 'A side-channel next-prompt prediction request settles.',
+    properties: {
+      prediction_id: 'Caller-generated prediction identifier; contains no prompt content',
+      turn_id: 'Completed main-agent turn used as the prediction source',
+      status: 'Bounded prediction outcome; stale covers lifecycle, context, and handle changes',
+      reason: 'Cancellation source when status is cancelled; never contains prompt text',
+      duration_ms: 'Prediction wall-clock time in milliseconds',
+      prediction_chars: 'Length of the accepted prediction in UTF-16 code units, never its text',
+      input_tokens: 'Total prediction input tokens including cache usage',
+      input_other: 'Uncached prediction input tokens excluding cache creation',
+      output_tokens: 'Prediction output tokens',
+      input_cache_read: 'Prediction cache-read input tokens',
+      input_cache_creation: 'Prediction cache-creation input tokens',
+      cache_read_pct: 'Cache-read input tokens as a percentage of total input tokens, from 0 to 100',
+      ttft_ms: 'Client-observed time to the first response token in milliseconds',
+      stream_duration_ms: 'Response streaming duration in milliseconds',
+      request_build_ms: 'Provider request construction time in milliseconds when available',
+      server_first_token_ms: 'Server-reported time to the first response token in milliseconds when available',
+      server_decode_ms: 'Server-reported decode time in milliseconds when available',
+      client_consume_ms: 'Client stream consumption time in milliseconds when available',
+      client_blocked_ms: 'Client time blocked by downstream rendering in milliseconds when available',
+      request_id: 'Provider request trace identifier when available',
+    },
+  }),
   compaction_finished: defineAgentTelemetryEvent<CompactionFinishedEvent>({
     owner: 'kimi-code',
     comment: 'Context compaction completes.',
@@ -918,7 +1100,7 @@ export const telemetryEventDefinitions = {
       output_tokens: 'Output tokens',
       input_cache_read: 'Cache-read input tokens',
       input_cache_creation: 'Cache-creation input tokens',
-      trace_id:
+      request_id:
         'Trace id of the final compaction request round; absent for non-Kimi protocols',
     },
   }),
@@ -934,7 +1116,7 @@ export const telemetryEventDefinitions = {
       retry_count: 'Number of retries attempted',
       thinking_effort: 'Thinking effort level in effect',
       error_type: 'Error class name',
-      trace_id:
+      request_id:
         'Trace id of the failed compaction request, from its response headers or its error response; absent when the failure happened before any request or before response headers arrived (network errors), and for non-Kimi protocols',
     },
   }),
@@ -1001,7 +1183,7 @@ export const telemetryEventDefinitions = {
     owner: 'kimi-code',
     comment: 'A user question prompt is dismissed.',
     properties: {
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the questioning tool call; absent for non-Kimi protocols',
     },
   }),
@@ -1011,7 +1193,7 @@ export const telemetryEventDefinitions = {
     properties: {
       answered: 'Number of questions answered',
       method: 'Input method used to answer',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the questioning tool call; absent for non-Kimi protocols',
     },
   }),
@@ -1067,7 +1249,7 @@ export const telemetryEventDefinitions = {
       tool_name: 'Registered tool name',
       dup_type: 'Whether the duplicate is within the same step or across steps',
       args_hash: 'Hash of the tool call arguments',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the duplicate tool call; absent for non-Kimi protocols',
     },
   }),
@@ -1079,7 +1261,7 @@ export const telemetryEventDefinitions = {
       tool_name: 'Registered tool name',
       repeat_count: 'Length of the repeat streak',
       action: 'Intervention action taken',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the repeated tool call; absent for non-Kimi protocols',
     },
   }),
@@ -1093,16 +1275,8 @@ export const telemetryEventDefinitions = {
       tool_name: 'Registered tool name',
       turn_repeat_count: 'Number of prior-step tool-call reappearances counted in the turn',
       args_hash: 'Hash of the tool call arguments',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the repeated tool call; absent for non-Kimi protocols',
-    },
-  }),
-  tool_call_repeat_handoff: defineAgentTelemetryEvent<ToolCallRepeatHandoffEvent>({
-    owner: 'kimi-code',
-    comment: 'The text-only handoff step that follows a repeat-breaker force stop finished.',
-    properties: {
-      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session; omitted when no turn is active',
-      outcome: 'Whether the model answered in text or its tool calls were vetoed',
     },
   }),
   agents_md_reminder_shown: defineAgentTelemetryEvent<AgentsMdReminderShownEvent>({
@@ -1112,7 +1286,7 @@ export const telemetryEventDefinitions = {
       turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
       tool_name: 'Registered tool name whose execution discovered the file',
       reminded_count: 'Number of AGENTS.md paths listed in the reminder',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the tool call; absent for non-Kimi protocols',
     },
   }),
@@ -1201,13 +1375,12 @@ export const telemetryEventDefinitions = {
     properties: {
       subagent_name: 'Profile name of the subagent',
       run_in_background: 'Whether the subagent runs in the background',
-      fork: 'Whether the subagent was forked with a snapshot of the parent conversation history',
       agent_id: 'Child agent id',
       parent_agent_id: 'Parent (caller) agent id',
       parent_tool_call_id: "Tool call id of the launching call in the parent agent; '' when not launched from a tool call",
       model: 'Model alias the subagent binds to (secondary-model choice or inherited caller model); omitted when no binding was resolved',
       model_source:
-        "How the bound model was chosen: 'forced' = [secondary_model].force, 'primary_override' = explicit \"primary\" request, 'inherited' = caller's own model (no pool or fork), 'secondary_pool' = [secondary_model.models] pool pick; omitted when no binding resolution happened (e.g. resume)",
+        "How the bound model was chosen: 'inherited' = caller's own model (no pool), 'secondary_pool' = [secondary_model.models] pool pick; omitted when no binding resolution happened (e.g. resume)",
     },
   }),
   mcp_connected: defineTelemetryEvent<McpConnectedEvent>({
@@ -1311,6 +1484,20 @@ export const telemetryEventDefinitions = {
       resumed: 'Whether the session was resumed from disk',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
+    },
+  }),
+  session_title_generation_finished: defineTelemetryEvent<SessionTitleGenerationFinishedEvent>({
+    owner: 'kimi-code',
+    comment: 'An actual session title generation attempt reaches a terminal result.',
+    properties: {
+      trigger: 'Automatic or explicitly forced manual generation',
+      source: 'Conversation excerpt used for generation',
+      outcome: 'Generation result; skipped calls for existing titles are not recorded',
+      duration_ms: 'Wall-clock time from the generation attempt to its terminal result',
+      reason: 'Bounded unavailable or error category',
+      error_type: 'Error class name for an unexpected failure',
+      title_chars: 'Applied title length in UTF-16 code units; the title text is not recorded',
+      title_outcome: 'Whether the generated title was truncated before being applied',
     },
   }),
   session_load_failed: defineTelemetryEvent<SessionLoadFailedEvent>({
@@ -1440,12 +1627,17 @@ export const telemetryEventDefinitions = {
       consecutive_failures: 'Number of consecutive write failures that triggered the give-up',
     },
   }),
-  workspace_trust_changed: defineTelemetryEvent<WorkspaceTrustChangedEvent>({
+  project_locate_degraded: defineTelemetryEvent<ProjectLocateDegradedEvent>({
+    owner: 'kimi-code',
+    comment: 'Resolving the implicit project for a directory found a .git entry it could not verify, so the directory stays its own project.',
+    properties: { reason: 'Why the checkout was not grouped: unreadable git metadata or a pointer that fails verification' },
+  }),
+  workspace_trust_changed: defineTelemetryEvent<ProjectTrustChangedEvent>({
     owner: 'kimi-code',
     comment: 'A workspace is trusted or untrusted.',
     properties: { trusted: 'Whether the workspace is now trusted' },
   }),
-  workspace_trust_read_failed: defineTelemetryEvent<WorkspaceTrustReadFailedEvent>({
+  workspace_trust_read_failed: defineTelemetryEvent<ProjectTrustReadFailedEvent>({
     owner: 'kimi-code',
     comment: 'Reading the workspace trust record fails and the error is propagated to the caller.',
     properties: { error_type: 'Classified error category' },

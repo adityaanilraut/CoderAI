@@ -1,5 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import type {
+  FeedbackAvailability,
+  FeedbackSubmitInput,
+  FeedbackSubmitResult,
+} from '@coderai/agent-core-v2/app/auth/feedback';
+import type { PromptPredictionCancelReason } from '@coderai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { SwarmModeTrigger } from '@coderai/agent-core-v2/features/swarm/agent/swarm';
 
 import type { AgentContextData } from '#/context';
@@ -25,7 +31,7 @@ import type {
   AddAdditionalDirInput,
   AddAdditionalDirResult,
   AgentCommandInfo,
-  AgentRuntimeBinding,
+  AgentEnvironmentBinding,
   AppMcpServerInspection,
   BackgroundTaskInfo,
   ConfigDiagnostics,
@@ -33,13 +39,18 @@ import type {
   ExportSessionInput,
   ExportSessionResult,
   CreateGoalInput,
+  EditGoalObjectiveInput,
   FileMeta,
   ForkSessionInput,
   GenerateSessionTitleInput,
   GetConfigOptions,
   ImportCustomRegistryOptions,
   ImportCustomRegistryResult,
+  ImportModelsDevProviderOptions,
+  ImportModelsDevProviderResult,
+  ModelsDevProviderItem,
   GetCronTasksResult,
+  InstallPluginInput,
   GlobalMcpServerAuthStatus,
   McpManagedServerInfo,
   McpServerConfig,
@@ -64,21 +75,29 @@ import type {
   SessionUsage,
   PromptInput,
   PromptSkillActivation,
+  PromptSubmissionResult,
   RenameSessionInput,
   ResumeSessionInput,
   ResumedSessionSummary,
   RefreshProviderModelsOptions,
   RefreshProviderModelsResponse,
-  SessionSummary,
   SavedSessionReplay,
+  SessionPlacement,
+  SessionSummary,
   SessionSummaryPage,
+  SessionEnvironmentsInfo,
+  SessionEnvironmentState,
   SkillSummary,
   PluginCommandDef,
+  GitPullRequest,
+  GitQueryInput,
+  GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
   Unsubscribe,
   UploadFileOptions,
   WorkspaceTrustInfo,
+  WorkspaceTrustInfoOptions,
 } from '#/types';
 
 const MAIN_AGENT_ID = 'main';
@@ -149,6 +168,7 @@ export interface SetSessionTowerModeRpcInput extends SessionIdRpcInput {
 
 export interface ActivateSkillRpcInput extends SessionIdRpcInput {
   readonly name: string;
+  readonly path?: string;
   readonly args?: string | undefined;
 }
 
@@ -163,10 +183,6 @@ export interface ActivatePluginCommandRpcInput extends SessionIdRpcInput {
 export interface RunCommandRpcInput extends SessionIdRpcInput {
   readonly name: string;
   readonly args?: string | undefined;
-}
-
-export interface SwitchSessionRuntimeRpcInput extends SessionIdRpcInput {
-  readonly runtimeId: string;
 }
 
 export interface ReconnectMcpServerRpcInput extends SessionIdRpcInput {
@@ -225,15 +241,45 @@ export abstract class SDKRpcClientBase {
 
   abstract listWorkspaceSkills(workDir: string): Promise<readonly SkillSummary[]>;
 
-  abstract getWorkspaceTrustInfo(workDir: string): Promise<WorkspaceTrustInfo>;
+  async getWorkspaceAdditionalDirs(_workDir: string): Promise<readonly string[]> {
+    throw new KimiError(
+      ErrorCodes.NOT_IMPLEMENTED,
+      'Workspace additional directories are not implemented for this engine',
+    );
+  }
 
-  abstract trustWorkspace(workDir: string): Promise<void>;
+  abstract getWorkspaceTrustInfo(
+    workDir: string,
+    options?: WorkspaceTrustInfoOptions,
+  ): Promise<WorkspaceTrustInfo>;
+
+  abstract trustWorkspace(
+    workDir: string,
+    options?: Pick<WorkspaceTrustInfoOptions, 'sessionId'>,
+  ): Promise<void>;
+
+  async resolveSessionPlacement(_workDir: string): Promise<SessionPlacement> {
+    throw new KimiError(
+      ErrorCodes.NOT_IMPLEMENTED,
+      'Session placement is not implemented for this engine',
+    );
+  }
 
   abstract renameSession(input: RenameSessionInput): Promise<void>;
 
   abstract generateSessionTitle(input: GenerateSessionTitleInput): Promise<string | undefined>;
 
   abstract exportSession(input: ExportSessionInput): Promise<ExportSessionResult>;
+
+  abstract feedbackAvailability(
+    modelAlias?: string,
+    sessionId?: string,
+  ): Promise<FeedbackAvailability>;
+
+  abstract submitFeedback(
+    input: FeedbackSubmitInput,
+    modelAlias?: string,
+  ): Promise<FeedbackSubmitResult>;
 
   abstract getConfig(input?: GetConfigOptions): Promise<KimiConfig>;
 
@@ -249,6 +295,10 @@ export abstract class SDKRpcClientBase {
 
   abstract removeProvider(providerId: string): Promise<KimiConfig>;
 
+  abstract listCatalogProviders(): Promise<ModelsDevProviderItem[]>;
+  abstract getCatalogProvider(id: string): Promise<ModelsDevProviderItem>;
+  abstract importCatalogProvider(options: ImportModelsDevProviderOptions): Promise<ImportModelsDevProviderResult>;
+
   abstract importCustomRegistry(
     options: ImportCustomRegistryOptions,
   ): Promise<ImportCustomRegistryResult>;
@@ -260,6 +310,10 @@ export abstract class SDKRpcClientBase {
   abstract uploadFile(data: Uint8Array, options: UploadFileOptions): Promise<FileMeta>;
 
   abstract deleteFile(fileId: string): Promise<void>;
+
+  async attachFile(_input: { sessionId: string; data: Uint8Array; options: Pick<UploadFileOptions, 'name' | 'mimeType'> }): Promise<string> {
+    throw new Error('Session attachments are unavailable on this engine.');
+  }
 
   abstract listGlobalMcpServers(options?: {
     readonly cwd?: string;
@@ -338,7 +392,7 @@ export abstract class SDKRpcClientBase {
 
   abstract prompt(input: SessionPromptRpcInput): Promise<void>;
 
-  abstract promptWithSkills(input: SessionPromptWithSkillsRpcInput): Promise<void>;
+  abstract promptWithSkills(input: SessionPromptWithSkillsRpcInput): Promise<PromptSubmissionResult>;
 
   abstract runShellCommand(input: {
     sessionId: string;
@@ -348,7 +402,7 @@ export abstract class SDKRpcClientBase {
 
   abstract cancelShellCommand(input: { sessionId: string; commandId: string }): Promise<void>;
 
-  abstract steer(input: SessionPromptRpcInput): Promise<void>;
+  abstract steer(input: SessionPromptRpcInput): Promise<PromptSubmissionResult>;
 
   abstract generateAgentsMd(input: SessionIdRpcInput): Promise<void>;
 
@@ -359,6 +413,22 @@ export abstract class SDKRpcClientBase {
   abstract startBtw(input: SessionIdRpcInput): Promise<string>;
 
   abstract closeBtw(input: SessionIdRpcInput & { readonly agentId: string }): Promise<void>;
+
+  async predictNextPrompt(_input: {
+    sessionId: string;
+    predictionId: string;
+    expectedTurnId: number;
+  }): Promise<string | null> {
+    return null;
+  }
+
+  async cancelPromptPrediction(_input: {
+    sessionId: string;
+    predictionId: string;
+    reason?: PromptPredictionCancelReason;
+  }): Promise<boolean> {
+    return false;
+  }
 
   abstract cancel(input: CancelSessionTurnRpcInput): Promise<void>;
 
@@ -400,8 +470,11 @@ export abstract class SDKRpcClientBase {
   abstract getTodos(input: SessionIdRpcInput): Promise<readonly SessionTodoItem[]>;
 
   abstract turnChanges(input: SessionIdRpcInput & { turnId?: number }): Promise<import('#/types').TurnChanges>;
+
   abstract turnFileDiff(input: SessionIdRpcInput & { turnId: number; path: string }): Promise<import('#/types').TurnFileDiff>;
+
   abstract removeSessionMcpServer(input: SessionIdRpcInput & { name: string }): Promise<boolean>;
+
   abstract undoHistory(input: SessionIdRpcInput & { count: number; revertFiles?: boolean }): Promise<void>;
 
   abstract takeOverSessionLock(input: SessionIdRpcInput): Promise<void>;
@@ -423,6 +496,10 @@ export abstract class SDKRpcClientBase {
     input: SuggestFilesInput,
   ): Promise<SuggestFilesResult | undefined>;
 
+  abstract getGitStatus(workDir: string, input: GitQueryInput): Promise<GitStatusSummary | null>;
+
+  abstract getGitPullRequest(workDir: string, input: GitQueryInput): Promise<GitPullRequest | null>;
+
   abstract listBackgroundTasks(
     input: SessionIdRpcInput & { activeOnly?: boolean; limit?: number },
   ): Promise<readonly BackgroundTaskInfo[]>;
@@ -439,13 +516,19 @@ export abstract class SDKRpcClientBase {
     input: SessionIdRpcInput & { taskId: string },
   ): Promise<BackgroundTaskInfo | undefined>;
 
-  abstract waitForBackgroundTasksOnPrint(input: SessionIdRpcInput & { force?: boolean; timeoutSeconds?: number; signal?: AbortSignal }): Promise<number>;
+  abstract waitForBackgroundTasksOnPrint(
+    input: SessionIdRpcInput & { force?: boolean; timeoutSeconds?: number; signal?: AbortSignal },
+  ): Promise<number>;
 
-  abstract handlePrintMainTurnCompleted(input: SessionIdRpcInput & { signal?: AbortSignal; taskIds?: readonly string[]; forceDrain?: boolean }): Promise<'finish' | 'continue' | 'timeout'>;
+  abstract handlePrintMainTurnCompleted(
+    input: SessionIdRpcInput & { signal?: AbortSignal; taskIds?: readonly string[]; forceDrain?: boolean },
+  ): Promise<'finish' | 'continue' | 'timeout'>;
 
   abstract createGoal(input: SessionIdRpcInput & CreateGoalInput): Promise<GoalSnapshot>;
 
   abstract getGoal(input: SessionIdRpcInput): Promise<GoalToolResult>;
+
+  abstract editGoalObjective(input: SessionIdRpcInput & EditGoalObjectiveInput): Promise<GoalSnapshot>;
 
   abstract pauseGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 
@@ -454,12 +537,19 @@ export abstract class SDKRpcClientBase {
   abstract cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 
   abstract getCronTasks(input: SessionIdRpcInput): Promise<GetCronTasksResult>;
+
   abstract deleteCronTask(input: SessionIdRpcInput & { id: string }): Promise<boolean>;
-  abstract listAgentProfiles(input: SessionIdRpcInput): Promise<readonly { name: string; description?: string; whenToUse?: string }[]>;
+
+  abstract listAgentProfiles(
+    input: SessionIdRpcInput,
+  ): Promise<readonly { name: string; description?: string; whenToUse?: string }[]>;
 
   abstract listMcpServers(input: SessionIdRpcInput): Promise<readonly McpServerInfo[]>;
 
-  abstract listWorkspaceMcpServers(workDir: string): Promise<readonly McpServerInfo[]>;
+  abstract listWorkspaceMcpServers(
+    workDir: string,
+    options?: Pick<CreateSessionOptions, 'environmentId' | 'environmentCwd'>,
+  ): Promise<readonly McpServerInfo[]>;
 
   abstract getMcpStartupMetrics(input: SessionIdRpcInput): Promise<McpStartupMetrics>;
 
@@ -473,7 +563,7 @@ export abstract class SDKRpcClientBase {
 
   abstract listPlugins(): Promise<readonly PluginSummary[]>;
 
-  abstract installPlugin(source: string): Promise<PluginSummary>;
+  abstract installPlugin(input: string | InstallPluginInput): Promise<PluginSummary>;
 
   abstract setPluginEnabled(id: string, enabled: boolean): Promise<void>;
 
@@ -493,9 +583,15 @@ export abstract class SDKRpcClientBase {
 
   abstract runCommand(input: RunCommandRpcInput): Promise<void>;
 
-  abstract getRuntime(input: SessionIdRpcInput): Promise<AgentRuntimeBinding>;
+  async resolveSessionEnvironment(options: Pick<CreateSessionOptions, 'workDir' | 'environmentId' | 'environmentCwd'>): Promise<AgentEnvironmentBinding> {
+    throw new Error(`Environment resolution is unavailable on this engine for ${options.workDir}.`);
+  }
 
-  abstract switchRuntime(input: SwitchSessionRuntimeRpcInput): Promise<AgentRuntimeBinding>;
+  abstract getEnvironment(input: SessionIdRpcInput): Promise<AgentEnvironmentBinding>;
+
+  abstract listEnvironments(input: SessionIdRpcInput): Promise<SessionEnvironmentsInfo>;
+
+  abstract getEnvironmentState(input: SessionIdRpcInput): Promise<SessionEnvironmentState>;
 
   onEvent(listener: (event: Event) => void): Unsubscribe {
     this.eventListeners.add(listener);

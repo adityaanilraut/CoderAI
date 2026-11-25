@@ -67,8 +67,9 @@ export class AgentPluginCommandService implements IAgentPluginCommandService {
       }),
     );
     this.loop.submit({
-      message: { role: 'user', content: [{ type: 'text', text: expanded }] },
-      meta: { origin, tracked: true, promptId: payload.promptId },
+      role: 'user',
+      content: [{ type: 'text', text: expanded }],
+      attributes: { origin, promptId: payload.promptId },
     }, { signal: payload.signal });
     if (this.scopeContext.agentId === MAIN_AGENT_ID) {
       await applyPromptMetadataUpdate(

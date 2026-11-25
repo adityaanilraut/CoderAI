@@ -8,7 +8,6 @@ import { ErrorCodes, KimiError } from '#/errors';
 import { atomicWrite } from '#/utils/fs';
 
 import { applyEnvModelConfig, stripEnvModelConfig } from './env-model';
-import { applySecondaryModelConfig, stripSecondaryModelConfig } from './secondary-model';
 import {
   KimiConfigSchema,
   formatConfigValidationError,
@@ -40,10 +39,21 @@ function camelToSnake(str: string): string {
   return str.replaceAll(/[A-Z]/g, (ch: string) => `_${ch.toLowerCase()}`);
 }
 
-const V2_CONFIG_DOMAINS = ['cron', 'tools', 'watch', 'persistence', 'tokenCounting', 'agentIdentity', 'modelOverrides', 'database', 'identity', 'task'] as const;
+const V2_CONFIG_DOMAINS = [
+  'cron',
+  'tools',
+  'watch',
+  'persistence',
+  'tokenCounting',
+  'agentIdentity',
+  'modelOverrides',
+  'database',
+  'identity',
+  'task',
+] as const;
 
 const DEFAULT_CONFIG_FILE_TEXT = `# ~/.kimi-code/config.toml
-# Runtime settings for Kimi Code.
+# Environment settings for Kimi Code.
 # This file starts empty so built-in defaults can apply.
 # Login will populate managed Kimi provider and model entries.
 `;
@@ -89,7 +99,7 @@ export function loadRuntimeConfig(
   filePath: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): KimiConfig {
-  return applySecondaryModelConfig(applyEnvModelConfig(readConfigFile(filePath), env), env);
+  return applyEnvModelConfig(readConfigFile(filePath), env);
 }
 
 export interface RuntimeConfigLoadResult {
@@ -168,7 +178,6 @@ export function loadRuntimeConfigSafe(
       `Ignoring KIMI_MODEL_* environment overrides: ${describeUnknownError(error)}`,
     );
   }
-  config = applySecondaryModelConfig(config, env);
 
   return { config, fileWarnings, envWarnings, fileError };
 }
@@ -281,6 +290,8 @@ export function transformTomlData(data: Record<string, unknown>): Record<string,
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'experimental' && isPlainObject(value)) {
       result[targetKey] = cloneRecord(value);
+    } else if (targetKey === 'environments' && isPlainObject(value)) {
+      result[targetKey] = transformRecord(value, transformPlainObject);
     } else if (targetKey === 'subagent' && isPlainObject(value)) {
       result[targetKey] = transformPlainObject(value);
     } else if (targetKey === 'secondaryModel' && isPlainObject(value)) {
@@ -423,7 +434,7 @@ function transformLoopControlData(data: Record<string, unknown>): Record<string,
 }
 
 export async function writeConfigFile(filePath: string, config: KimiConfig): Promise<void> {
-  const validated = validateConfig(stripSecondaryModelConfig(stripEnvModelConfig(config)));
+  const validated = validateConfig(stripEnvModelConfig(config));
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
   await atomicWrite(filePath, `${stringifyToml(configToTomlData(validated))}\n`);
 }
@@ -539,7 +550,13 @@ function providerToToml(provider: ProviderConfig, rawProvider: unknown): Record<
   return out;
 }
 
-const PROVIDER_CREDENTIAL_FIELDS = ['apiKey', 'oauth', 'apiKeyEnv'] as const;
+const PROVIDER_CREDENTIAL_FIELDS = [
+  'apiKey',
+  'oauth',
+  'apiKeyEnv',
+  'searchUrl',
+  'feedbackUrl',
+] as const;
 
 function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
   const out = cloneRecord(rawModel);
@@ -675,11 +692,7 @@ function secondaryModelToToml(
 ): Record<string, unknown> {
   const out = cloneRecord(rawSecondaryModel);
   for (const [key, value] of Object.entries(secondaryModel)) {
-    if (key === 'capabilities' && Array.isArray(value)) {
-      out[camelToSnake(key)] = [...value];
-    } else {
-      setDefined(out, camelToSnake(key), value);
-    }
+    setDefined(out, camelToSnake(key), value);
   }
   return out;
 }

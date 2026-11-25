@@ -189,6 +189,7 @@ export enum ConfigTarget {
 export interface ConfigInspectValue<T = unknown> {
   readonly value: T | undefined;
   readonly defaultValue: T | undefined;
+  readonly envValue: T | undefined;
   readonly userValue: T | undefined;
   readonly memoryValue: T | undefined;
 }
@@ -208,6 +209,7 @@ export interface IConfigService {
   readonly onDidChangeDiagnostics: Event<readonly ConfigDiagnostic[]>;
   get<T = unknown>(domain: string): T;
   inspect<T = unknown>(domain: string): ConfigInspectValue<T>;
+  assertValid(domain: string): void;
   getAll(): ResolvedConfig;
   set(domain: string, patch: unknown, target?: ConfigTarget): Promise<void>;
   replace(domain: string, value: unknown, target?: ConfigTarget): Promise<void>;

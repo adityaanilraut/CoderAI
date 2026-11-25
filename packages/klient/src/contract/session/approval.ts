@@ -1,10 +1,3 @@
-/**
- * `sessionApprovalService` — session-scope approval broker. Mirrors
- * `agent-core-v2/agent/interaction/approval.ts`. `ApprovalRequest.display` is
- * the protocol `ToolInputDisplay` union (huge); it crosses the wire
- * uninspected, so it is `z.unknown()` here.
- */
-
 import { z } from 'zod';
 
 import { noResult } from '../helpers.js';
@@ -18,13 +11,13 @@ export const approvalRequestSchema = z.object({
   toolCallId: z.string().optional(),
   toolName: z.string(),
   action: z.string(),
-  /** Protocol `ToolInputDisplay` — mirrored as `unknown` (see file header). */
   display: z.unknown(),
+  persistentScopes: z.array(z.enum(['project', 'user'])).optional(),
 });
 
 export const approvalResponseSchema = z.object({
   decision: z.enum(['approved', 'rejected', 'cancelled']),
-  scope: z.literal('session').optional(),
+  scope: z.enum(['session', 'project', 'user']).optional(),
   feedback: z.string().optional(),
   selectedLabel: z.string().optional(),
 });

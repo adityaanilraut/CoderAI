@@ -1,6 +1,6 @@
 {
   "name": "@coderai/agent-core-v2",
-  "version": "0.5.1",
+  "version": "0.6.1",
   "private": true,
   "description": "The unified agent engine for Kimi (v2 \u2014 DI Scope architecture)",
   "license": "MIT",
@@ -35,6 +35,14 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./remote": {
+      "types": "./src/remote/index.ts",
+      "default": "./src/remote/index.ts"
+    },
+    "./remote/server": {
+      "types": "./src/remote/server/index.ts",
+      "default": "./src/remote/server/index.ts"
+    },
     "./package.json": {
       "types": "./package.json",
       "default": "./package.json"
@@ -53,13 +61,16 @@
     "@google/genai": "^1.49.0",
     "@jsquash/webp": "^1.5.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "@coderai/oauth": "workspace:^",
-    "@coderai/minidb": "workspace:^",
-    "@coderai/tree-sitter-bash": "workspace:^",
+    "@coderai/core": "workspace:*",
+    "@coderai/oauth": "workspace:*",
+    "@coderai/minidb": "workspace:*",
+    "@coderai/tree-sitter-bash": "workspace:*",
     "@mozilla/readability": "^0.6.0",
+    "@noble/hashes": "^2.0.0",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",
     "chokidar": "^4.0.3",
+    "cross-spawn": "^7.0.6",
     "ignore": "^5.3.2",
     "immer": "^11.1.0",
     "jimp": "^1.6.1",
@@ -83,8 +94,10 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
     "@types/js-yaml": "^4.0.9",
     "@types/picomatch": "^4.0.3",
+    "@types/proper-lockfile": "^4.1.4",
     "@types/retry": "0.12.0",
     "@types/semver": "^7.7.0",
     "@types/yauzl": "^2.10.3",

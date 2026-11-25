@@ -11,7 +11,7 @@ import { setup } from './setup.js';
 import { sanitizeTerminalText, writeTerminalOutput } from './tui/sanitize.js';
 import { latestSessionId } from './session-selection.js';
 import { forkSession, exportSessionMarkdown, exportSessionZip, importSession, listSessions, parseLimit, parseTurn } from './session-operations.js';
-import { doctor, importProviders, refreshProviders, listProviders, setProvider, removeProvider, listModels, setModel, setDefaultModel, setDefaultPermission } from './config-commands.js';
+import { doctor, listCatalog, addCatalogProvider, importProviders, refreshProviders, listProviders, setProvider, removeProvider, listModels, setModel, setDefaultModel, setDefaultPermission } from './config-commands.js';
 import { authenticateMcpConfiguration, resetMcpAuthentication, listMcpConfiguration, writeMcpConfiguration, removeMcpConfiguration, testMcpConfiguration } from './mcp-operations.js';
 
 function collect(value: string, previous: string[]): string[] { return [...previous, value]; }
@@ -46,8 +46,26 @@ async function withRuntime(run: (runtime: Runtime) => Promise<void>, useModelOve
 program.command('doctor').description('check local configuration and dependencies').action(() => withRuntime(async runtime => { process.exitCode = await doctor(runtime); }));
 const providers = program.command('providers').description('manage configured providers');
 providers.command('list').description('list configured providers').action(() => withRuntime(listProviders));
-providers.command('add <id> <type> <base-url> <key-env>').description('add a provider using an API key environment variable').action((id: string, type: string, url: string, key: string) => withRuntime(runtime => setProvider(runtime, id, type, url, key)));
-providers.command('update <id> <type> <base-url> <key-env>').description('update a provider while preserving its model aliases').action((id: string, type: string, url: string, key: string) => withRuntime(runtime => setProvider(runtime, id, type, url, key, undefined, 'update')));
+for (const action of ['add', 'update'] as const) {
+  providers.command(`${action} <id> <type> [base-url] [key-env]`)
+    .description(action === 'add' ? 'add a provider (including bedrock and vertexai)' : 'update a provider while preserving its model aliases')
+    .option('--base-url <url>', 'override the provider endpoint')
+    .option('--key-env <name>', 'read the inference API key from this environment variable')
+    .option('--region <region>', 'AWS region (Bedrock)')
+    .option('--profile <name>', 'AWS profile (Bedrock)')
+    .option('--project <id>', 'Google Cloud project (Vertex AI)')
+    .option('--location <location>', 'Google Cloud location (Vertex AI)')
+    .action((id: string, type: string, url: string | undefined, key: string | undefined, options: {
+      baseUrl?: string; keyEnv?: string; region?: string; profile?: string; project?: string; location?: string;
+    }) => withRuntime(runtime => setProvider(runtime, id, type, options.baseUrl ?? url, options.keyEnv ?? key, undefined, action, options)));
+}
+const catalog = providers.command('catalog').description('browse and import providers from models.dev');
+catalog.command('list [providerId]').description('list catalog providers or the models for one provider')
+  .action((id?: string) => withRuntime(runtime => listCatalog(runtime, id)));
+catalog.command('add <providerId>').description('import a provider and its models from the catalog')
+  .option('--base-url <url>', 'override the inference endpoint')
+  .option('--key-env <name>', 'read the inference API key from this environment variable')
+  .action((id: string, options: { baseUrl?: string; keyEnv?: string }) => withRuntime(runtime => addCatalogProvider(runtime, id, options)));
 providers.command('import <url> [key-env]').description('import or replace providers from a Kimi-compatible api.json registry').action((url: string, keyEnv?: string) => withRuntime(runtime => importProviders(runtime, url, keyEnv)));
 providers.command('refresh').description('refresh models from configured provider registries').action(() => withRuntime(refreshProviders));
 providers.command('remove <id>').description('remove a provider and its associated models').action((id: string) => withRuntime(runtime => removeProvider(runtime, id)));

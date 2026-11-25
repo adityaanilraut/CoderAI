@@ -1,10 +1,11 @@
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { dirname } from 'pathe';
 
-import type { HostFileStat, IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { IAgentRuntimeService, inspectAgentRuntime } from '#/agent/runtimeBinding/agentRuntime';
-import { RuntimeWorkspaceView } from '#/runtime/runtimeWorkspaceView';
-import { unwrapErrorCause } from '#/_base/errors/errors';
+import { type HostFileStat, type IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { isHostFsNotDirectory, isHostFsNotFound } from '#/os/interface/hostFsErrors';
+import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
+import { IAgentPlanService } from '#/features/plan/plan';
+import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import {
@@ -18,7 +19,7 @@ import {
   type WorkspaceConfig,
 } from '#/tool/path-access';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { literalRulePattern, matchesToolPathRule } from '#/tool/rule-match';
+import { literalRulePattern, matchesPathRuleSubject, matchesToolPathRule } from '#/tool/rule-match';
 import { IWriteTool, WriteInputSchema, type WriteInput } from './write';
 import WRITE_DESCRIPTION from './write.md?raw';
 
@@ -30,78 +31,105 @@ export class WriteTool implements IWriteTool {
 
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
-    @IAgentRuntimeService private readonly runtime: IAgentRuntimeService,
+    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
+    @IAgentPlanService private readonly planService?: IAgentPlanService,
   ) {}
 
-  private workspaceConfig(view: RuntimeWorkspaceView): WorkspaceConfig {
+  private workspaceConfig(view: EnvironmentWorkspaceView): WorkspaceConfig {
     return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
   }
 
   async resolveExecution(args: WriteInput): Promise<ToolExecution> {
-    const inspected = inspectAgentRuntime(this.runtime);
-    const view = new RuntimeWorkspaceView(inspected, {
-      workDir: this.workspaceCtx.workDir,
-      additionalDirs: [
-        ...this.workspaceCtx.additionalDirs,
-        ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
-      ],
-    });
-    const env = { _serviceBrand: undefined, ...inspected.environment, ready: Promise.resolve() };
-    const workspace = this.workspaceConfig(view);
-    const target = await resolveToolPath(inspected.fs!, args.path, {
-      env,
-      workspace,
-      operation: 'write',
-    }, this.bootstrap);
-    const { path, requestedPath } = target;
-    return {
-      accesses: ToolAccesses.file('write', path, { requestedPath }),
-      description: `Writing ${args.path}`,
-      display: { kind: 'file_io', operation: 'write', path, content: args.content },
-      approvalRule: literalRulePattern(this.name, path),
-      matchesRule: (ruleArgs, includeRequestedPath) =>
-        matchesToolPathRule(ruleArgs, target, includeRequestedPath, {
-          cwd: workspace.workspaceDir,
-          pathClass: env.pathClass,
-          homeDir: env.homeDir,
+    const planTarget = await this.planService?.resolveFile(args.path);
+    if (planTarget !== undefined) {
+      const path = planTarget.path;
+      return {
+        accesses: ToolAccesses.writeFile(path),
+        description: `Writing ${args.path}`,
+        display: { kind: 'file_io', operation: 'write', path, content: args.content },
+        approvalRule: literalRulePattern(this.name, path),
+        matchesRule: (ruleArgs) => matchesPathRuleSubject(ruleArgs, path, {
+          cwd: planTarget.environmentPath.dirname(path), pathClass: planTarget.pathClass,
         }),
-      execute: async () => {
-        const lease = this.runtime.acquire(['fs']);
-        try {
-          if (lease.runtime.identity.generation !== inspected.identity.generation) {
-            return { isError: true, output: 'Runtime changed before execution. Retry the tool call.' };
+        execute: async () => {
+          const current = await this.planService?.resolveFile(path);
+          if (current === undefined || current.path !== path) return { isError: true, output: 'The active plan changed before execution. Retry the tool call.' };
+          return this.execution(current.fs, args, path, current.environmentPath.dirname(path));
+        },
+      };
+    }
+    const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
+    try {
+      const inspected = resolutionLease.environment;
+      const expectedGeneration = pinnedGeneration(inspected);
+      const view = new EnvironmentWorkspaceView(inspected, {
+        workDir: this.workspaceCtx.workDir,
+        additionalDirs: [
+          ...this.workspaceCtx.additionalDirs,
+          ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
+        ],
+      });
+      const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
+      const workspace = this.workspaceConfig(view);
+      const target = await resolveToolPath(inspected.fs!, args.path, {
+        env,
+        shellPathBridge: view.shellPathBridge,
+        workspace,
+        operation: 'write',
+      }, this.bootstrap);
+      const { path, requestedPath } = target;
+      return {
+        accesses: ToolAccesses.file('write', path, { requestedPath }),
+        description: `Writing ${args.path}`,
+        display: { kind: 'file_io', operation: 'write', path, content: args.content },
+        approvalRule: literalRulePattern(this.name, path),
+        matchesRule: (ruleArgs, includeRequestedPath) =>
+          matchesToolPathRule(ruleArgs, target, includeRequestedPath, {
+            cwd: workspace.workspaceDir,
+            pathClass: env.pathClass,
+            homeDir: env.homeDir,
+          }),
+        execute: async () => {
+          const lease = await acquireOrWhenReady(this.environment, ['fs']);
+          try {
+            if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
+              return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+            }
+            await target.assertUnchanged(lease.environment.fs!);
+            return await this.execution(lease.environment.fs!, args, path);
+          } finally {
+            lease.dispose();
           }
-          await target.assertUnchanged(lease.runtime.fs!);
-          return await this.execution(lease.runtime.fs!, args, path);
-        } finally {
-          lease.dispose();
-        }
-      },
-    };
+        },
+      };
+    } finally {
+      resolutionLease.dispose();
+    }
   }
 
-  private async execution(fs: IHostFileSystem, args: WriteInput, safePath: string): Promise<ExecutableToolResult> {
-    const parentError = await this.ensureParentDirectory(fs, safePath);
-    if (parentError !== undefined) {
-      return { isError: true, output: parentError };
-    }
-
+  private async execution(fs: IHostFileSystem, args: WriteInput, safePath: string, parent = dirname(safePath)): Promise<ExecutableToolResult> {
+    const mode = args.mode ?? 'overwrite';
+    const write = () => mode === 'append' ? fs.appendText(safePath, args.content) : fs.writeText(safePath, args.content);
     try {
-      const mode = args.mode ?? 'overwrite';
-      if (mode === 'append') {
-        await fs.appendText(safePath, args.content);
-      } else {
-        await fs.writeText(safePath, args.content);
+      try {
+        await write();
+      } catch (error) {
+        if (!isHostFsNotFound(error) && !isHostFsNotDirectory(error)) throw error;
+        const parentError = await this.ensureParentDirectory(fs, parent);
+        if (parentError !== undefined) {
+          return { isError: true, output: parentError };
+        }
+        await write();
       }
       const bytesWritten = Buffer.byteLength(args.content, 'utf8');
       return {
         output: `${mode === 'append' ? 'Appended' : 'Wrote'} ${String(bytesWritten)} bytes to ${args.path}`,
+        note: '<system>The change is applied; there is no need to Read the file back to check it.</system>',
       };
     } catch (error) {
-      const code = (unwrapErrorCause(error) as { code?: unknown } | null)?.code;
-      if (code === 'ENOENT') {
+      if (isHostFsNotFound(error)) {
         return {
           isError: true,
           output: `Failed to write ${args.path}: parent directory does not exist.`,
@@ -114,13 +142,12 @@ export class WriteTool implements IWriteTool {
     }
   }
 
-  private async ensureParentDirectory(fs: IHostFileSystem, safePath: string): Promise<string | undefined> {
-    const parent = dirname(safePath);
+  private async ensureParentDirectory(fs: IHostFileSystem, parent: string): Promise<string | undefined> {
     let stat: HostFileStat;
     try {
       stat = await fs.stat(parent);
     } catch (error) {
-      if ((unwrapErrorCause(error) as { code?: unknown } | null)?.code === 'ENOENT') {
+      if (isHostFsNotFound(error)) {
         try {
           await fs.mkdir(parent, { recursive: true });
           return undefined;
@@ -140,5 +167,6 @@ export class WriteTool implements IWriteTool {
 registerAgentToolService(IWriteTool, WriteTool, {
   name: 'Write',
   domain: 'os/backends',
-  requiredRuntimeCapabilities: ['fs'],
+  userConfigurable: true,
+  requiredEnvironmentCapabilities: ['fs'],
 });

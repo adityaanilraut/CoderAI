@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { ProviderType } from '@coderai/sdk';
 import type { Runtime } from './runtime.js';
 import { writeTerminalOutput } from './tui/sanitize.js';
 
 const execFileAsync = promisify(execFile);
-const providerTypes: readonly string[] = ['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai', 'vertexai'];
+const providerTypes: readonly string[] = ['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai', 'vertexai', 'bedrock'];
 
 function validName(name: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name) || name.startsWith('__')) throw new Error(`Invalid configuration name: ${name}`);
@@ -17,8 +19,14 @@ export async function doctor(runtime: Runtime, output: (text: string) => void = 
   output(`CoderAI home: ${runtime.harness.homeDir}\nConfiguration: ${runtime.harness.configPath}\nRuntime: Bun ${process.versions['bun'] ?? '(unknown)'}\nProvider connectivity: not tested (local checks only)\n`);
   try { await runtime.validateModel(); output('Model configuration: OK\n'); }
   catch (error) { failures++; failure(`Model configuration: ${error instanceof Error ? error.message : String(error)}\n`); }
-  try { await execFileAsync('rg', ['--version'], { timeout: 5000 }); output('File search (ripgrep): OK\n'); }
-  catch { failures++; failure('File search: ripgrep (rg) is unavailable on PATH.\n'); }
+  const rgName = process.platform === 'win32' ? 'rg.exe' : 'rg';
+  const rgCandidates = ['rg', join(runtime.harness.homeDir, 'bin', rgName), join(homedir(), '.coderai', 'bin', rgName)];
+  let rgFound = false;
+  for (const candidate of rgCandidates) {
+    try { await execFileAsync(candidate, ['--version'], { timeout: 5000 }); rgFound = true; break; } catch {}
+  }
+  if (rgFound) output('File search (ripgrep): OK\n');
+  else { failures++; failure('File search: ripgrep (rg) is unavailable on PATH.\n'); }
   const config = await runtime.harness.getConfig();
   const search = config.services?.moonshotSearch;
   const managed = Object.values(config.providers).some(provider => provider.type === 'kimi' && provider.oauth);
@@ -32,26 +40,56 @@ export async function listProviders(runtime: Runtime): Promise<void> {
   writeTerminalOutput(entries.length ? entries.map(([id, provider]) => `${id}\t${provider.type}\t${provider.apiKeyEnv ? `key: ${provider.apiKeyEnv}` : provider.apiKey ? 'key: configured' : 'key: environment/default'}\n`).join('') : 'No providers configured.\n');
 }
 
-export async function setProvider(runtime: Runtime, id: string, type: string, baseUrl: string, apiKeyEnv: string, apiKey?: string, operation: 'add' | 'update' = 'add'): Promise<void> {
+export function ambientProviderCredentials(type: string): string | undefined {
+  if (type === 'bedrock') return 'AWS default credential chain';
+  if (type === 'vertexai') return 'Google Application Default Credentials';
+}
+
+interface ProviderOptions {
+  region?: string;
+  profile?: string;
+  project?: string;
+  location?: string;
+}
+
+export async function setProvider(runtime: Runtime, id: string, type: string, baseUrl = '', apiKeyEnv = '', apiKey?: string, operation: 'add' | 'update' = 'add', options: ProviderOptions = {}): Promise<void> {
   validName(id);
   const existing = await runtime.harness.getConfig();
   if (operation === 'add' && existing.providers[id]) throw new Error(`Provider ${id} already exists; use providers update or /setup to change it.`);
   if (operation === 'update' && !existing.providers[id]) throw new Error(`Unknown provider: ${id}`);
   if (operation === 'update' && existing.providers[id]?.oauth) throw new Error('This provider is managed by OAuth. Reconnect it through its source instead.');
-  if (existing.providers[id]?.source?.['kind'] === 'apiJson' && apiKey === undefined && existing.providers[id]?.source?.['apiKeyEnv'] === apiKeyEnv) {
+  if (apiKeyEnv && existing.providers[id]?.source?.['kind'] === 'apiJson' && apiKey === undefined && existing.providers[id]?.source?.['apiKeyEnv'] === apiKeyEnv) {
     throw new Error('Choose a separate API key environment variable for inference.');
   }
   if (!providerTypes.includes(type)) throw new Error(`Unsupported provider type: ${type}`);
-  if (apiKey === undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)) throw new Error('The API key environment variable name is invalid.');
+  const ambient = ambientProviderCredentials(type);
+  if (apiKey === undefined && ((!apiKeyEnv && !ambient) || (apiKeyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)))) {
+    throw new Error('The API key environment variable name is invalid.');
+  }
   if (apiKey !== undefined && !apiKey.trim()) throw new Error('API key cannot be empty.');
-  let url: URL;
-  try { url = new URL(baseUrl); } catch { throw new Error('Provider base URL must be an absolute HTTP or HTTPS URL.'); }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Provider base URL must be HTTP(S) without embedded credentials.');
+  if (baseUrl || !ambient) {
+    let url: URL;
+    try { url = new URL(baseUrl); } catch { throw new Error('Provider base URL must be an absolute HTTP or HTTPS URL.'); }
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Provider base URL must be HTTP(S) without embedded credentials.');
+  }
+  const { region, profile, project, location } = options;
+  if ((region !== undefined || profile !== undefined) && type !== 'bedrock') throw new Error('--region and --profile require a Bedrock provider.');
+  if ((project !== undefined || location !== undefined) && type !== 'vertexai') throw new Error('--project and --location require a Vertex AI provider.');
   const credentials = operation === 'update'
     ? { apiKey: apiKey ?? '', apiKeyEnv: apiKey === undefined ? apiKeyEnv : '' }
-    : apiKey === undefined ? { apiKeyEnv } : { apiKey };
-  await runtime.harness.setConfig({ providers: { [id]: { type: type as ProviderType, baseUrl, ...credentials } } });
-  writeTerminalOutput(apiKey === undefined ? `Provider ${id} saved. Set ${apiKeyEnv} in your environment.\n` : `Provider ${id} saved with an API key.\n`);
+    : apiKey !== undefined ? { apiKey } : apiKeyEnv ? { apiKeyEnv } : {};
+  if (region && !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(region)) throw new Error('Invalid AWS region.');
+  const env = {
+    ...(region !== undefined ? { AWS_REGION: region } : {}),
+    ...(profile !== undefined ? { AWS_PROFILE: profile } : {}),
+  };
+  const endpoint = baseUrl || operation === 'update' ? { baseUrl } : {};
+  await runtime.harness.setConfig({ providers: { [id]: {
+    type: type as ProviderType, ...endpoint, ...credentials, ...(Object.keys(env).length ? { env } : {}),
+    ...(project !== undefined ? { project } : {}), ...(location !== undefined ? { location } : {}),
+  } } });
+  const detail = apiKey !== undefined ? 'With an API key.' : apiKeyEnv ? `Set ${apiKeyEnv} in your environment.` : `Uses ${ambient}.`;
+  writeTerminalOutput(`Provider ${id} saved. ${detail}\n`);
 }
 
 export async function removeProvider(runtime: Runtime, id: string): Promise<void> {
@@ -83,6 +121,36 @@ export async function setModel(runtime: Runtime, alias: string, provider: string
   if (caps.some(cap => !allowed.includes(cap))) throw new Error('Capabilities must be a comma-separated list of image_in, video_in, audio_in, dynamically_loaded_tools, or thinking.');
   await runtime.harness.setConfig({ models: { [alias]: { provider, model, maxContextSize: size, capabilities: caps } } });
   writeTerminalOutput(`Model ${alias} saved.\n`);
+}
+
+export async function listCatalog(runtime: Runtime, id?: string): Promise<void> {
+  if (id !== undefined) {
+    const provider = await runtime.harness.getCatalogProvider(id);
+    writeTerminalOutput(`${provider.id}\t${provider.name}\t${provider.wire_type ?? provider.reject_reason ?? 'unsupported'}\n`);
+    if (provider.needs_base_url) writeTerminalOutput('An inference endpoint is required. Supply --base-url when importing.\n');
+    if (provider.env_key) writeTerminalOutput(`Suggested inference environment variable: ${provider.env_key}\n`);
+    for (const model of provider.models) writeTerminalOutput(`${model.id}\t${model.name ?? ''}\t${model.max_context_size} context tokens\n`);
+    return;
+  }
+  const providers = await runtime.harness.listCatalogProviders();
+  for (const provider of providers.sort((a, b) => a.id.localeCompare(b.id))) {
+    writeTerminalOutput(`${provider.id}\t${provider.name}\t${provider.models.length} models${provider.rejected ? ' (unsupported)' : ''}\n`);
+  }
+}
+
+export async function addCatalogProvider(runtime: Runtime, id: string, options: { baseUrl?: string; keyEnv?: string }): Promise<void> {
+  validName(id);
+  if (options.baseUrl !== undefined) {
+    const url = new URL(options.baseUrl);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) {
+      throw new Error('Inference endpoint must be HTTP(S) without embedded credentials or a fragment.');
+    }
+  }
+  const result = await runtime.harness.importCatalogProvider({
+    catalogId: id, baseUrl: options.baseUrl, apiKeyEnv: options.keyEnv, replaceExisting: false,
+  });
+  writeTerminalOutput(`Imported ${id} with ${result.modelsImported} model(s).\n`);
+  if (!result.provider.has_api_key && !options.keyEnv) writeTerminalOutput('Configure inference credentials through providers update or /setup.\n');
 }
 
 export async function importProviders(runtime: Runtime, url: string, keyEnv?: string): Promise<void> {

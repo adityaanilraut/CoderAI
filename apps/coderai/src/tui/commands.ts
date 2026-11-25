@@ -1,3 +1,5 @@
+import type { BackgroundTaskInfo } from '@coderai/sdk';
+import { isDetachableTask } from './display.js';
 import { showPlugins } from './plugins.js';
 import { unifiedDiff } from './diff.js';
 import { doctor } from '../config-commands.js';
@@ -22,6 +24,7 @@ import { browseSessions } from './session-picker.js';
 import { groupedHelp } from './help.js';
 import { authenticateMcp } from './mcp-auth.js';
 import { readMcpConfiguration, removeMcpConfiguration, testMcpConfiguration, resetMcpAuthentication } from '../mcp-operations.js';
+import { skillSourceLabel } from './skill-completion.js';
 
 export const help = `/help                         Show commands and keyboard shortcuts
 /new                          New saved conversation
@@ -57,8 +60,8 @@ export const help = `/help                         Show commands and keyboard sh
 /plan [on|off|show|clear]     Control plan mode or the current plan
 /swarm [on|off|status|task]   Toggle Swarm or run a one-shot task
 /tower [status|on|off|teardown|base] Control Tower mode
-/goal <objective|status|pause|resume|cancel|next> Manage an autonomous goal
-/tasks                        List background tasks
+/goal <objective|status|pause|resume|cancel|edit|next> Manage an autonomous goal
+/tasks                        Inspect foreground and background tasks
 /stop <task-id>                Stop a background task
 /output <task-id>              Open live, scrollable task output
 /effort <level>                Set thinking effort
@@ -70,7 +73,7 @@ export const help = `/help                         Show commands and keyboard sh
 /version                      Show CoderAI version
 /add-dir [path|list]          List or add workspace directories
 /init                         Generate project instructions
-/fork [turn]                  Fork through a zero-based turn (default: all)
+/fork [turn]                  Fork through a turn or pick one
 /diff [turn]                  Inspect recorded turn file changes (zero-based ID)
 /undo [count]                 Withdraw prompts from context
 /export-md <path>             Export the conversation as Markdown
@@ -85,15 +88,23 @@ export const help = `/help                         Show commands and keyboard sh
 
 Shortcuts: Enter send · Shift+Enter newline · Shift+Tab plan mode
 Ctrl+G external editor · Ctrl+O expand tools and thinking · Ctrl+S steer
-Ctrl+T remove attachments · Ctrl+B background tasks
+Ctrl+Q / Mod+Enter opposite follow-up action
+Ctrl+T remove attachments · Ctrl+B detach foreground work or open tasks
 ↑ recalls prompt history · On empty input, ↑ recalls queued work first
 Esc cancels work · Esc twice opens undo when idle
 Ctrl+C cancel or quit · Ctrl+D quit (twice while work is running)
 Fullscreen: Ctrl+Shift+F transcript search · / searches while scrolled up
 PgUp/PgDn or mouse wheel scroll · Enter next match · Shift+Enter previous
+Ctrl+C / Cmd+C copies a fullscreen selection
+Tab / Right Arrow accepts a next-prompt suggestion when enabled
 Esc closes a dialog or search and returns to your draft`;
 
-export async function command(runtime: Runtime, view: TerminalView, input: string): Promise<boolean> {
+function taskActivity(task: BackgroundTaskInfo): string {
+  const placement = isDetachableTask(task) ? 'Foreground' : 'Background';
+  return `${placement} · ${task.status} · ${task.taskId}`;
+}
+
+export async function command(runtime: Runtime, view: TerminalView, input: string, activeTurnId?: number): Promise<boolean> {
   const [name, ...args] = input.trim().split(/\s+/); const argument = args.join(' ');
   const session = runtime.session!;
   switch (name) {
@@ -135,11 +146,10 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
     case '/experiments': case '/experimental': await showExperiments(runtime, view); break;
     case '/secondary-model': case '/subagent-model': {
       const config = await runtime.harness.getConfig({ reload: true });
-      const models = Object.entries(config.models ?? {}).filter(([alias]) => alias !== 'primary' && !alias.startsWith('__'));
+      const models = Object.entries(config.models ?? {}).filter(([alias]) => !alias.startsWith('__'));
       const current = config.secondaryModel?.defaultModel ?? config.secondaryModel?.model;
       const selected = argument || await view.chooseSearchable('Default subagent model', models.map(([alias, model]) => ({ value: alias, label: `${alias}${alias === current ? ' (current)' : ''}`, description: `${model.provider} · ${model.model}` })));
       if (!selected) { if (!models.length) view.message('No saved models available. Use /setup.'); break; }
-      if (selected === 'primary') throw new Error('The alias primary is reserved for the caller’s own model.');
       if (!models.some(([alias]) => alias === selected)) throw new Error(`Unknown saved model alias: ${selected}`);
       await runtime.validateModel(selected);
       const pool = config.secondaryModel?.models;
@@ -191,8 +201,8 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
     case '/usage': case '/context': {
       const [context, usage, status] = await Promise.all([session.getContext(), session.getUsage(), session.getStatus()]);
       const total = usage.total;
-      const byModel = Object.entries(usage.byModel ?? {}).map(([model, row]) => `${model}: input ${row.inputOther + row.inputCacheRead + row.inputCacheCreation} · output ${row.output}`);
-      view.message(`${context.history.length} messages · context ${context.tokenCount}/${status.maxContextTokens} tokens${total ? `\nInput: ${total.inputOther} · cache read: ${total.inputCacheRead} · cache write: ${total.inputCacheCreation} · output: ${total.output}` : '\nNo token usage recorded.'}${byModel.length ? `\nBy model:\n${byModel.join('\n')}` : ''}`); break;
+      const byModel = Object.entries(usage.byModel ?? {}).map(([model, row]) => `${model}: input ${row.inputOther + (row.inputCacheRead ?? 0) + (row.inputCacheCreation ?? 0)} · output ${row.output}`);
+      view.message(`${context.history.length} messages · context ${context.tokenCount}/${status.maxContextTokens} tokens${total ? `\nInput: ${total.inputOther} · cache read: ${total.inputCacheRead ?? 0} · cache write: ${total.inputCacheCreation ?? 0} · output: ${total.output}` : '\nNo token usage recorded.'}${byModel.length ? `\nBy model:\n${byModel.join('\n')}` : ''}`); break;
     }
     case '/compact': await session.compact({ instruction: argument || undefined }); view.message('Compaction requested'); break;
     case '/plan': {
@@ -224,32 +234,36 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
     case '/clear': await session.clearContext(); view.clearTranscript(); view.message('Context cleared'); break;
     case '/tasks': {
       const tasks = await session.listBackgroundTasks();
-      if (view.agents.all().length) {
-        const entries = [
-          ...view.agents.all().map(agent => ({ value: `agent:${agent.agentId}`, label: agent.description || agent.name, description: `${agent.status} · ${agent.agentId}` })),
-          ...tasks.filter(task => task.kind !== 'agent' || !task.agentId || !view.agents.get(task.agentId)).map(task => ({ value: `task:${task.taskId}`, label: task.description || task.taskId, description: task.status })),
-        ];
-        const selected = await view.choose('Choose task activity:', entries);
-        if (selected.startsWith('agent:')) {
-          const agentId = selected.slice(6);
-          const task = tasks.find(task => task.kind === 'agent' && task.agentId === agentId);
-          const action = await view.choose('Agent action:', [{ value: 'activity', label: 'Inspect live activity' }, ...(task ? [{ value: 'stop', label: 'Stop task' }] : [])]);
-          if (action === 'activity') await view.showAgentActivity(agentId);
-          if (action === 'stop' && task) { await session.stopBackgroundTask(task.taskId); view.message('Stop requested'); }
-        } else if (selected.startsWith('task:')) {
-          const id = selected.slice(5);
-          const action = await view.choose('Task action:', [{ value: 'output', label: 'Show output' }, { value: 'stop', label: 'Stop task' }]);
-          if (action === 'output') await view.showTaskOutput(session, id);
-          if (action === 'stop') { await session.stopBackgroundTask(id); view.message('Stop requested'); }
-        }
-        break;
+      const agents = view.agents.all();
+      const taskForAgent = new Map<string, BackgroundTaskInfo>();
+      for (const task of tasks) {
+        if (task.kind === 'agent' && task.agentId && !taskForAgent.has(task.agentId)) taskForAgent.set(task.agentId, task);
       }
-      if (!tasks.length) { view.message('No background tasks.'); break; }
-      const id = await view.choose('Choose a background task:', tasks.map(task => ({ value: task.taskId, label: task.description || task.taskId, description: `${task.status} · ${task.taskId}` })));
-      if (!id) break;
-      const action = await view.choose('Task action:', [{ value: 'output', label: 'Show output' }, { value: 'stop', label: 'Stop task' }]);
-      if (action === 'output') await view.showTaskOutput(session, id);
-      if (action === 'stop') { await session.stopBackgroundTask(id); view.message('Stop requested'); }
+      const entries = [
+        ...agents.map(agent => {
+          const task = taskForAgent.get(agent.agentId);
+          return { value: `agent:${agent.agentId}`, label: agent.description || agent.name, description: task ? taskActivity(task) : `${agent.status} · ${agent.agentId}` };
+        }),
+        ...tasks.filter(task => task.kind !== 'agent' || !task.agentId || !view.agents.get(task.agentId))
+          .map(task => ({ value: `task:${task.taskId}`, label: task.description || task.taskId, description: taskActivity(task) })),
+      ];
+      if (!entries.length) { view.message('No background tasks.'); break; }
+      const selected = await view.choose(agents.length || tasks.some(isDetachableTask) ? 'Choose task activity:' : 'Choose a background task:', entries);
+      if (!selected) break;
+      const agentId = selected.startsWith('agent:') ? selected.slice(6) : undefined;
+      const task = agentId ? taskForAgent.get(agentId) : tasks.find(task => task.taskId === selected.slice(5));
+      const action = await view.choose(agentId ? 'Agent action:' : 'Task action:', [
+        agentId ? { value: 'activity', label: 'Inspect live activity' } : { value: 'output', label: 'Show output' },
+        ...(task?.status === 'running' ? [{ value: 'stop', label: 'Stop task' }] : []),
+        ...(task && isDetachableTask(task) ? [{ value: 'detach', label: 'Move to background' }] : []),
+      ]);
+      if (action === 'activity' && agentId) await view.showAgentActivity(agentId);
+      if (action === 'output' && task) await view.showTaskOutput(session, task.taskId);
+      if (action === 'stop' && task) { await session.stopBackgroundTask(task.taskId); view.message('Stop requested'); }
+      if (action === 'detach' && task) {
+        const detached = await session.detachBackgroundTask(task.taskId);
+        view.message(detached?.detached ? `Moved to background: ${detached.description || detached.taskId}` : 'The foreground task has already ended.');
+      }
       break;
     }
     case '/stop': if (!argument) throw new Error('Usage: /stop <task-id>'); await session.stopBackgroundTask(argument); view.message('Stop requested'); break;
@@ -277,12 +291,16 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
       const servers = await session.listMcpServers();
       view.message(servers.length ? servers.map(server => `${server.name}: ${server.status} · ${server.toolCount} tools${server.error ? ` · ${server.error}` : ''}`).join('\n') : 'No MCP servers configured.'); break;
     }
-    case '/skills': { const skills = session ? await session.listSkills() : await runtime.harness.listWorkspaceSkills(runtime.options.cwd); view.message(skills.length ? skills.map(skill => `${skill.name} (${skill.source})${skill.description ? ` — ${skill.description}` : ''}`).join('\n') : 'No skills available.'); break; }
+    case '/skills': { const skills = session ? await session.listSkills() : await runtime.harness.listWorkspaceSkills(runtime.options.cwd); view.message(skills.length ? skills.map(skill => `${skill.name} (${skillSourceLabel(skill)})${skill.description ? ` — ${skill.description}` : ''}`).join('\n') : 'No skills available.'); break; }
     case '/plugins': await showPlugins(runtime, view, argument); break;
     case '/reload': await session.reloadSession(); view.onSessionReloaded?.(); await view.reloadPreferences(); view.message('Session configuration reloaded'); break;
     case '/todos': { const todos = await session.getTodos(); view.setTodos(todos); view.showTodos(todos, true); break; }
     case '/version': view.message(`CoderAI ${identity.version}`); break;
-    case '/copy': { const method = await view.copyLastAssistant(); view.message(method === 'native' ? 'Clipboard: copied locally.' : method === 'osc52' ? 'Clipboard: request sent to terminal (OSC 52).' : 'No assistant message to copy.'); break; }
+    case '/copy': {
+      const method = await view.copyLastAssistant();
+      view.message(method === 'native' ? 'Clipboard: copied locally.' : method === 'tmux' ? 'Clipboard: copied to tmux buffer.' : method === 'osc52' ? 'Clipboard: request sent to terminal (OSC 52).' : 'No assistant message to copy.');
+      break;
+    }
     case '/editor': if (!argument) throw new Error('Usage: /editor <command>'); await saveTuiConfig(runtime.harness.homeDir, { editor: { command: argument === 'default' ? '' : argument } }); await view.reloadPreferences(); view.message(`External editor: ${argument}`); break;
     case '/add-dir': {
       if (!argument || argument === 'list') { const dirs = session.summary?.additionalDirs ?? []; view.message(dirs.length ? `Additional directories:\n${dirs.join('\n')}` : 'No additional directories.'); break; }
@@ -290,10 +308,45 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
       if (!persist) break;
       const path = input.trim().slice(name.length).trim().replace(/^"([\s\S]*)"$/, '$1');
       const result = await session.addAdditionalDir(path, { persist: persist === 'yes' });
-      view.message(`Additional directory added${result.persisted ? ` and saved in ${result.configPath}` : ' for this session'}.\n${result.additionalDirs.join('\n')}`); break;
+      view.message(`Additional directory added${result.persisted ? (result.configPath ? ` and saved in ${result.configPath}` : ' and remembered for this project') : ' for this session'}.\n${result.additionalDirs.join('\n')}`); break;
     }
     case '/init': await session.init(); view.message('Project instructions requested.'); break;
-    case '/fork': { const fork = await runtime.harness.forkSession({ id: session.id, turnIndex: argument ? parseTurn(argument) : undefined }); view.message(`Forked session ${fork.id}`); await fork.close(); break; }
+    case '/fork': {
+      let turnIndex: number | undefined;
+      if (argument) turnIndex = parseTurn(argument);
+      else {
+        const { agents } = await runtime.harness.readSavedSessionReplay(session.id);
+        const turns = new Map<number, string>();
+        let legacyIndex = 0;
+        for (const record of agents['main']?.replay ?? []) {
+          if (record.type !== 'message' || record.message.role !== 'user' || (record.message.origin && record.message.origin.kind !== 'user')) continue;
+          const index = record.turnId ?? legacyIndex;
+          legacyIndex++;
+          if (index === activeTurnId || turns.has(index)) continue;
+          const content = record.message.content;
+          const prompt = typeof content === 'string' ? content : content.map(part => part.type === 'text' ? part.text : '').join(' ');
+          turns.set(index, prompt.replace(/\s+/g, ' ').trim().slice(0, 160) || '(attachment)');
+        }
+        const selected = await view.chooseSearchable('Fork through a turn', [
+          { value: 'all', label: 'Full conversation' },
+          ...[...turns].reverse().map(([index, prompt]) => ({ value: String(index), label: `Turn ${index} · ${prompt}` })),
+        ]);
+        if (!selected) break;
+        if (selected !== 'all') turnIndex = parseTurn(selected);
+      }
+      const fork = await runtime.harness.forkSavedSession({ id: session.id, turnIndex });
+      view.message(`Forked session ${fork.id}`);
+      break;
+    }
+    case '/goal': {
+      const edit = input.trim().match(/^\/goal\s+edit(?:\s+([\s\S]+))?$/);
+      if (!edit) return false;
+      const objective = edit[1]?.trim();
+      if (!objective) throw new Error('Usage: /goal edit <objective>');
+      const goal = await session.editGoalObjective({ objective });
+      view.message(`Goal objective updated: ${goal.objective}`);
+      break;
+    }
     case '/diff': {
       const result = await session.turnChanges(argument ? parseTurn(argument) : undefined);
       if (!result.changes.length) { view.message(`Turn ${result.turnId}: no recorded file changes. Snapshots cover the last five changed turns and edits made through Write/Edit tools.`); break; }

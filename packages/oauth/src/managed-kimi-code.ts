@@ -155,6 +155,7 @@ export interface ManagedKimiModelAlias {
   provider: string;
   model: string;
   maxContextSize: number;
+  maxOutputSize?: number | undefined;
   capabilities?: string[] | undefined;
   supportEfforts?: readonly string[] | undefined;
   defaultEffort?: string | undefined;

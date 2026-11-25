@@ -2,7 +2,7 @@ import { createInterface, emitKeypressEvents } from 'node:readline';
 import type { Key } from 'node:readline';
 import { PassThrough, Writable } from 'node:stream';
 import chalk from 'chalk';
-import { fuzzyFilter, parseOsc11BackgroundColor, StdinBuffer, truncateToWidth, type RgbColor } from '@coderai/pi-tui';
+import { fuzzyFilter, parseOscColorResponse, StdinBuffer, truncateToWidth, type RgbColor } from '@coderai/pi-tui';
 import { sanitizeTerminalText } from './tui/sanitize.js';
 import { colors, refreshTerminalTheme } from './tui/theme.js';
 
@@ -59,7 +59,11 @@ export function terminalPrompt(home?: string): Prompt {
   let disposed = false;
   buffer.on('data', data => {
     // Replies must never reach readline, even after timeout or while entering a secret.
-    if (data.startsWith('\x1b]11;')) { backgroundReply?.(parseOsc11BackgroundColor(data)); return; }
+    if (data.startsWith('\x1b]11;')) {
+      const parsed = parseOscColorResponse(data);
+      backgroundReply?.(parsed?.target === 'background' ? parsed.rgb : undefined);
+      return;
+    }
     stream.write(data);
   });
   buffer.on('paste', content => stream.write(`\x1b[200~${content}\x1b[201~`));

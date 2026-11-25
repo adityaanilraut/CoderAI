@@ -38,7 +38,7 @@ export class ChoiceDialog implements Component {
   private notice: string;
   constructor(title: string, private items: readonly Choice[], private readonly rows: () => number,
     private readonly finish: (answer: string) => void, private readonly refresh: () => void,
-    private readonly options: { searchable?: boolean; multiple?: boolean; initial?: string; checked?: readonly string[]; selectHint?: string } = {}) {
+    private readonly options: { searchable?: boolean; multiple?: boolean; initial?: string; checked?: readonly string[]; selectHint?: string; preview?: (value: string, width: number) => string[] } = {}) {
     const [heading, ...notice] = clean(title).split('\n'); this.title = heading ?? ''; this.notice = notice.join('\n');
     this.selected = Math.max(0, items.findIndex(item => item.value === options.initial));
     for (const value of options.checked ?? []) this.checked.add(value);
@@ -86,6 +86,8 @@ export class ChoiceDialog implements Component {
     const items = this.filtered(); this.selected = Math.max(0, Math.min(this.selected, items.length - 1));
     const search = this.options.searchable && budget >= 2 ? this.search.render(inner) : [];
     const description = this.selection?.description && budget >= 5 ? wrapTextWithAnsi(clean(this.selection.description), inner).slice(0, budget > 8 ? 2 : 1) : [];
+    const sample = this.selection && budget >= 6 ? this.options.preview?.(this.selection.value, inner)
+      .filter(line => line.trim()).slice(0, Math.max(0, budget - Math.min(items.length, 4) - description.length - 1)) ?? [] : [];
     const notice = this.notice ? wrapTextWithAnsi(this.notice, inner) : [];
     const showCount = budget >= 5;
     const choiceRows = Math.min(budget >= 5 ? 3 : 1, Math.max(1, items.length));
@@ -96,7 +98,7 @@ export class ChoiceDialog implements Component {
     const preview = notice.slice(this.scroll, this.scroll + this.noticePage);
     const preface = [...search, ...preview,
       ...(showNoticePosition ? [chalk.hex(colors.textMuted)(`Preview ${this.scroll + 1}–${this.scroll + preview.length}/${notice.length} · PgUp/PgDn`)] : [])];
-    this.pageSize = Math.max(1, Math.min(10, budget - preface.length - description.length - Number(showCount)));
+    this.pageSize = Math.max(1, Math.min(10, budget - preface.length - description.length - sample.length - Number(showCount)));
     const start = Math.max(0, Math.min(this.selected - Math.floor(this.pageSize / 2), items.length - this.pageSize));
     const list = items.slice(start, start + this.pageSize).map((item, index) => {
       const mark = this.options.multiple && item.value !== '\0done' ? `${this.checked.has(item.value) ? '[x]' : '[ ]'} ` : '';
@@ -105,7 +107,7 @@ export class ChoiceDialog implements Component {
     });
     const noMatches = this.search.getValue().trim() && !items.some(item => !item.pinned);
     const count = this.warning || (noMatches ? 'No matches · edit your search' : items.length ? `${this.selected + 1}/${items.length}${this.options.multiple ? ` · ${this.checked.size} selected` : ''}` : 'No matches · edit your search');
-    return dialogFrame(this.title, [...preface, ...(list.length ? list : ['No matching options.']), ...description.map(line => chalk.hex(colors.textMuted)(line)), ...(showCount ? [chalk.hex(this.warning ? colors.warning : colors.textMuted)(count)] : [])],
+    return dialogFrame(this.title, [...preface, ...(list.length ? list : ['No matching options.']), ...description.map(line => chalk.hex(colors.textMuted)(line)), ...sample, ...(showCount ? [chalk.hex(this.warning ? colors.warning : colors.textMuted)(count)] : [])],
       [this.options.selectHint ?? (this.options.multiple ? '↑/↓ choose · Space/Enter toggle · Done submits' : '↑/↓ choose · Enter select · Esc cancel'),
         this.noticePage && this.noticeMax ? 'PgUp/PgDn preview · Esc cancel' : this.options.searchable ? 'Type to search · PgUp/PgDn page · Esc cancel' : 'PgUp/PgDn page · Home/End jump · Esc cancel'], width, this.rows());
   }

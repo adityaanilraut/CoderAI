@@ -3,7 +3,7 @@ import chalk from 'chalk';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_THEME, highlight, supportsLanguage, type Theme } from 'cli-highlight';
-import type { EditorTheme, MarkdownTheme, RgbColor } from '@coderai/pi-tui';
+import type { EditorTheme, MarkdownTheme, RgbColor, TerminalColors } from '@coderai/pi-tui';
 
 const palettes = {
   dark: { primary: '#61AFEF', textMuted: '#9299A3', success: '#98C379', error: '#E06C75', warning: '#E5C07B', user: '#FFCB6B' },
@@ -43,7 +43,8 @@ export function themeCheckpoint(): () => void {
 
 /** The host owns input and consumes OSC replies; the query never delays startup or explicit themes. */
 export async function refreshTerminalTheme(host: {
-  queryTerminalBackgroundColor(options: { timeoutMs: number }): Promise<RgbColor | undefined>;
+  queryTerminalColors?(options: { timeoutMs: number }): Promise<TerminalColors>;
+  queryTerminalBackgroundColor?(options: { timeoutMs: number }): Promise<RgbColor | undefined>;
   invalidate(): void;
   requestRender(): void;
 }, home: string, active = () => true): Promise<void> {
@@ -51,8 +52,12 @@ export async function refreshTerminalTheme(host: {
   const version = themeVersion;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const query = host.queryTerminalColors
+      ? host.queryTerminalColors({ timeoutMs: BACKGROUND_QUERY_TIMEOUT }).then(colors => colors.background)
+      : host.queryTerminalBackgroundColor?.({ timeoutMs: BACKGROUND_QUERY_TIMEOUT });
+    if (!query) return;
     const rgb = await Promise.race([
-      host.queryTerminalBackgroundColor({ timeoutMs: BACKGROUND_QUERY_TIMEOUT }),
+      query,
       new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), BACKGROUND_QUERY_TIMEOUT); }),
     ]);
     if (!active() || version !== themeVersion || !rgb) return;

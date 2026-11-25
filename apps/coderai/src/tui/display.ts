@@ -1,4 +1,4 @@
-import type { ToolInputDisplay } from '@coderai/sdk';
+import type { BackgroundTaskInfo, ToolInputDisplay } from '@coderai/sdk';
 import { previewDiff } from './diff.js';
 
 export function describeGoal(goal: { objective: string; status: string; turnsUsed: number; tokensUsed: number } | null | undefined): string {
@@ -11,6 +11,10 @@ export function describeMcp(server: { name: string; status: string; toolCount: n
 
 export function describeTask(task: { taskId: string; description: string; status: string }): string {
   return `${task.description || task.taskId} · ${task.status} · ${task.taskId}`;
+}
+
+export function isDetachableTask(task: BackgroundTaskInfo): boolean {
+  return task.status === 'running' && task.detached === false && (task.kind === 'agent' || task.kind === 'process');
 }
 
 export function describeToolInput(display: ToolInputDisplay): string {

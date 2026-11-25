@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@coderai/core/llm/message';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import {
@@ -157,3 +157,4 @@ function asMediaContainer(value: unknown): { url: unknown } | undefined {
   const obj = value as Record<string, unknown>;
   return 'url' in obj ? (obj as { url: unknown }) : undefined;
 }
+

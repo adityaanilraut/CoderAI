@@ -7,6 +7,7 @@ const positive = (value: unknown): number | undefined => typeof value === 'numbe
 
 /** Fetch metadata only. Never generate a completion or include a credential in diagnostics. */
 export async function discoverProviderModels(provider: ProviderConfig, signal?: AbortSignal): Promise<DiscoveredModel[]> {
+  if (provider.type === 'bedrock') throw new Error('Enter a Bedrock model or inference profile ID manually.');
   if (provider.type === 'vertexai') throw new Error('Vertex AI model discovery is unavailable. Enter a model ID manually.');
   if (!provider.baseUrl) throw new Error('This provider has no base URL. Enter a model ID manually.');
   const standard: Record<string, string> = { openai: 'OPENAI_API_KEY', openai_responses: 'OPENAI_API_KEY', kimi: 'KIMI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', 'google-genai': 'GOOGLE_API_KEY' };

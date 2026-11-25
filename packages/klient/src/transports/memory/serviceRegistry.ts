@@ -1,13 +1,6 @@
-/**
- * Service name → DI token registry for the in-process dispatcher. Only leaf
- * modules are imported (tokens + types) — never the engine root barrel, so
- * hosting klient in-process does not force the full registration side effects
- * beyond what the host already bootstrapped.
- */
-
 import type { ServiceIdentifier } from '@coderai/agent-core-v2/_base/di/instantiation';
 import { ISessionIndex } from '@coderai/agent-core-v2/app/sessionIndex/sessionIndex';
-import { IWorkspaceService } from '@coderai/agent-core-v2/app/workspace/workspace';
+import { IProjectService } from '@coderai/agent-core-v2/app/project/project';
 import { IConfigService } from '@coderai/agent-core-v2/app/config/config';
 import { IModelService } from '@coderai/agent-core-v2/llm-adapter/model/model';
 import { IModelCatalog } from '@coderai/agent-core-v2/llm-adapter/model/catalog';
@@ -25,21 +18,19 @@ import { IBootstrapService } from '@coderai/agent-core-v2/app/bootstrap/bootstra
 import { IEventService } from '@coderai/agent-core-v2/app/event/event';
 import { IFileService } from '@coderai/agent-core-v2/app/file/fileService';
 import { IHostFolderBrowser } from '@coderai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
-import { IWorkspaceInstanceManager } from '@coderai/agent-core-v2/workspace/workspaceInstance/workspaceInstanceManager';
+import { IProjectInstanceManager } from '@coderai/agent-core-v2/project/projectInstance/projectInstanceManager';
 import { ISessionManager } from '@coderai/agent-core-v2/app/sessionManager/sessionManager';
 import { ISessionMetadata } from '@coderai/agent-core-v2/session/sessionMetadata/sessionMetadata';
 import { ISessionSkillCatalog } from '@coderai/agent-core-v2/features/skill/session/skillCatalog';
 import { ISessionTitleService } from '@coderai/agent-core-v2/session/sessionTitle/sessionTitle';
 import { IAgentLoopService } from '@coderai/agent-core-v2/agent/loop/loop';
-import { IAgentPromptChannel } from '@coderai/agent-core-v2/agent/loop/promptChannel';
 import { IAgentPermissionModeService } from '@coderai/agent-core-v2/agent/permissionMode/permissionMode';
 import { IAgentCommandService } from '@coderai/agent-core-v2/agent/command/agentCommand';
-import { IAgentRuntimeBindingService } from '@coderai/agent-core-v2/agent/runtimeBinding/runtimeBinding';
-import { IAgentContextMemoryService } from '@coderai/agent-core-v2/agent/contextMemory/contextMemory';
+import { IAgentEnvironmentBindingService } from '@coderai/agent-core-v2/agent/environmentBinding/environmentBinding';
 import { ISessionTokenCountingService } from '@coderai/agent-core-v2/session/tokenCounting/sessionTokenCounting';
 import { ISessionActivityView } from '@coderai/agent-core-v2/session/sessionActivity/sessionActivity';
+import { ISessionPromptPredictionService } from '@coderai/agent-core-v2/features/promptPrediction/promptPrediction';
 import { IAgentPlanService } from '@coderai/agent-core-v2/features/plan/plan';
-import { IAgentProfileService } from '@coderai/agent-core-v2/agent/profile/profile';
 import { IAgentShellCommandService } from '@coderai/agent-core-v2/agent/shellCommand/shellCommand';
 import { IAgentTaskService } from '@coderai/agent-core-v2/agent/task/task';
 import { ISessionUsageService } from '@coderai/agent-core-v2/session/usage/sessionUsage';
@@ -47,10 +38,9 @@ import { IAgentMcpService } from '@coderai/agent-core-v2/agent/mcp/mcp';
 import { IAgentFullCompactionService } from '@coderai/agent-core-v2/agent/fullCompaction/fullCompaction';
 import { IMcpManagementService } from '@coderai/agent-core-v2/app/mcpManagement/mcpManagement';
 
-/** Wire service name (decorator id string) → token. */
 export const serviceTokens: Readonly<Record<string, ServiceIdentifier<unknown>>> = {
   sessionIndex: ISessionIndex,
-  workspaceService: IWorkspaceService,
+  workspaceService: IProjectService,
   configService: IConfigService,
   modelService: IModelService,
   modelResolver: IModelCatalog,
@@ -65,21 +55,20 @@ export const serviceTokens: Readonly<Record<string, ServiceIdentifier<unknown>>>
   hostFolderBrowser: IHostFolderBrowser,
   bootstrapService: IBootstrapService,
   fileService: IFileService,
-  workspaceInstanceManager: IWorkspaceInstanceManager,
+  workspaceInstanceManager: IProjectInstanceManager,
   sessionManager: ISessionManager,
   sessionMetadata: ISessionMetadata,
   sessionSkillCatalog: ISessionSkillCatalog,
   sessionTitleService: ISessionTitleService,
-  agentPromptService: IAgentPromptChannel,
   agentLoopService: IAgentLoopService,
   agentPermissionModeService: IAgentPermissionModeService,
   agentCommandService: IAgentCommandService,
-  agentRuntimeBindingService: IAgentRuntimeBindingService,
-  agentContextMemoryService: IAgentContextMemoryService,
+  agentEnvironmentBindingService: IAgentEnvironmentBindingService,
   agentTokenCountingService: ISessionTokenCountingService,
   sessionActivityView: ISessionActivityView,
+  sessionPromptPredictionService: ISessionPromptPredictionService,
   agentShellCommandService: IAgentShellCommandService,
-  agentProfileService: IAgentProfileService,
+  agentProfileService: IAgentLoopService,
   agentUsageService: ISessionUsageService,
   agentPlanService: IAgentPlanService,
   agentTaskService: IAgentTaskService,

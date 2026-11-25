@@ -10,6 +10,7 @@ import { diffStats, previewDiff, styleDiffPreview } from './diff.js';
 import { todoListFromResult, TodoListComponent } from './todos.js';
 import { AgentSwarmProgressComponent } from './agent-swarm-progress.js';
 import { agentActivityText, type AgentActivityRecord } from './subagent-activity.js';
+import { DEFAULT_TUI_CONFIG, type TuiConfig } from './config.js';
 
 type Expandable = Component & { expanded: boolean };
 export type ToolStart = { agentId: string; toolCallId: string; name: string; args?: unknown; description?: string; display?: ToolInputDisplay };
@@ -35,6 +36,13 @@ const dim = (text: string): string => chalk.hex(colors.textMuted)(text);
 const nonEmptyLines = (text: string): string[] => text.split('\n').map(line => line.trimEnd()).filter(line => line.trim().length > 0);
 const plural = (n: number, word: string, many = `${word}s`): string => `${n} ${n === 1 ? word : many}`;
 const paletteKey = (): string => Object.values(colors).join();
+type TranscriptPreferences = TuiConfig['transcript'];
+const completedTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+
+function elapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
 
 /** Wraps plain or styled text to `width`, keeping blank rows. */
 function wrap(text: string, width: number): string[] {
@@ -96,25 +104,36 @@ class Rows {
 export class ThinkingBlock implements Expandable {
   expanded = false;
   live = true;
+  private endedAt?: number;
   private content = '';
   private readonly sanitizer = new TerminalSanitizer();
 
+  constructor(private readonly clock?: () => number, private readonly startedAt = clock?.()) {}
   append(delta: string): void { this.content += this.sanitizer.write(delta); }
+  finish(): void { this.live = false; this.endedAt = this.clock?.(); }
+  get elapsedMs(): number | undefined {
+    const now = this.endedAt ?? this.clock?.();
+    return now === undefined || this.startedAt === undefined ? undefined : now - this.startedAt;
+  }
   invalidate(): void {}
   render(width: number): string[] {
     if (width < 1) return [];
     const text = this.content.trim();
     const style = (row: string) => chalk.hex(colors.textMuted).italic(row);
     const rows = text ? wrap(text, width - INDENT.length) : [];
+    const duration = this.elapsedMs;
+    const header = duration === undefined ? undefined : chalk.hex(colors.primary).bold(`${BULLET}Thinking · ${elapsed(duration)}`);
     const lines = (() => {
       if (this.live) {
         const shown = this.expanded ? rows : rows.slice(-THINKING_PREVIEW_LINES);
-        return ['', dim(`${BULLET}thinking…`), ...shown.map(row => INDENT + style(row))];
+        return ['', header ?? dim(`${BULLET}thinking…`), ...shown.map(row => INDENT + style(row))];
       }
       if (!rows.length) return [];
       const folded = !this.expanded && rows.length > THINKING_PREVIEW_LINES + 1;
       const shown = folded ? rows.slice(0, THINKING_PREVIEW_LINES) : rows;
-      return ['', ...prefixed(shown.map(style), dim(BULLET)), ...(folded ? [hint(rows.length - THINKING_PREVIEW_LINES, width)] : [])];
+      return ['', ...(header
+        ? [header, ...shown.map(row => INDENT + style(row))]
+        : prefixed(shown.map(style), dim(BULLET))), ...(folded ? [hint(rows.length - THINKING_PREVIEW_LINES, width)] : [])];
     })();
     return lines.map(row => truncateToWidth(row, width, ''));
   }
@@ -163,6 +182,7 @@ function partialArgs(text: string): Record<string, unknown> {
 class ToolCard implements Component {
   state: ToolState = 'running';
   expanded = false;
+  compact = false;
   output = '';
   private progress = '';
   private sanitizer = new TerminalSanitizer();
@@ -325,6 +345,7 @@ class ToolCard implements Component {
     const state: ToolState = this.state === 'failed' || agentFailed || swarmStatus === 'failed' ? 'failed'
       : swarmStatus ?? (agentRunning ? 'running' : agentCancelled ? 'interrupted' : this.state);
     const rows = [fitHeader(this.header(state), width)];
+    if (this.compact && !this.expanded && state === 'completed' && agents.length === 0 && this.call.name !== 'AgentSwarm') return rows;
     if (this.expanded && this.call.name === 'Bash') { const command = this.str('command') || (this.call.display?.kind === 'command' ? this.call.display.command : ''); if (command) rows.push(...bodyRows(`$ ${sanitizeTerminalText(command)}`, width)); }
     if (this.expanded && this.call.display && DESCRIBED_INPUTS.has(this.call.display.kind)) rows.push(...bodyRows(sanitizeTerminalText(describeToolInput(this.call.display)), width));
     rows.push(...this.preview(width), ...this.live(width, state));
@@ -345,11 +366,18 @@ class ToolCard implements Component {
 class ToolGroup implements Expandable {
   expanded = false;
   readonly cards: ToolCard[] = [];
-  constructor(readonly agentId: string) {}
+  constructor(readonly agentId: string, private readonly density: () => TranscriptPreferences['toolCallDensity']) {}
   invalidate(): void { for (const card of this.cards) card.invalidate(); }
   render(width: number): string[] {
     if (width < 1 || !this.cards.length) return [];
-    if (this.cards.length === 1) { this.cards[0]!.expanded = this.expanded; return ['', ...this.cards[0]!.render(width)]; }
+    const density = this.density();
+    if (this.cards.length === 1 || density === 'ungrouped') {
+      return this.cards.flatMap(card => {
+        card.expanded = this.expanded || density === 'detailed';
+        card.compact = density === 'compact';
+        return ['', ...card.render(width)];
+      });
+    }
     const total = this.cards.length;
     const running = this.cards.filter(card => card.state === 'running').length;
     const failed = this.cards.filter(card => card.state === 'failed').length;
@@ -365,7 +393,7 @@ class ToolGroup implements Expandable {
       tail: (interrupted ? dim(` · ${interrupted} interrupted`) : '') + (failed ? chalk.hex(colors.error)(` · ${failed} failed`) : ''),
     };
     // Collapsed groups list only failed reads; ctrl+o lists every file.
-    const shown = this.cards.filter(card => this.expanded || card.state === 'failed');
+    const shown = this.cards.filter(card => this.expanded || density === 'detailed' || card.state === 'failed');
     const tree = shown.flatMap((card, index) => {
       const status = card.state === 'running' ? dim(' · reading…') : card.state === 'failed' ? chalk.hex(colors.error)(' · failed')
         : card.state === 'interrupted' ? dim(' · interrupted') : dim(` · ${plural(card.lineCount, 'line')}`);
@@ -390,9 +418,18 @@ export class ConversationTranscript extends Container {
   private readonly replayTodoCalls = new Set<string>();
   private readonly expandable: Expandable[] = [];
   private expanded = false;
+  private preferences = DEFAULT_TUI_CONFIG.transcript;
+  private turnStartedAt?: number;
   private workspace = '';
   lastAssistantText = '';
 
+  constructor(private readonly clock?: () => number) { super(); }
+  get isThinking(): boolean { return this.thinking !== undefined; }
+  get thinkingSecond(): number { return Math.floor((this.thinking?.elapsedMs ?? 0) / 1000); }
+  setPreferences(preferences: TranscriptPreferences): void {
+    this.preferences = preferences;
+    this.setExpanded(this.expanded);
+  }
   get hasDetails(): boolean { return this.expandable.length > 0; }
   setWorkspace(workspace: string): void { this.workspace = workspace; }
   override render(width: number): string[] {
@@ -402,12 +439,12 @@ export class ConversationTranscript extends Container {
   }
   setExpanded(expanded: boolean): void {
     this.expanded = expanded;
-    for (const block of this.expandable) block.expanded = expanded;
+    for (const block of this.expandable) block.expanded = expanded || (block instanceof ThinkingBlock && this.preferences.thinking === 'ungrouped');
   }
   breakGroup(): void { this.readGroup = undefined; }
   override clear(): void {
     super.clear(); this.pending.clear(); this.cards.clear(); this.replayTodoCalls.clear(); this.expandable.length = 0; this.readGroup = undefined;
-    this.beginAssistant();
+    this.turnStartedAt = undefined; this.beginAssistant();
   }
   private endAssistant(): void {
     this.assistant?.markdown.setTransient(false); this.assistant = undefined; this.assistantText = ''; this.assistantSanitizer = new TerminalSanitizer();
@@ -436,16 +473,17 @@ export class ConversationTranscript extends Container {
     const clean = this.assistantSanitizer.write(text);
     this.assistantText += clean; this.lastAssistantText += clean; this.assistant.markdown.setText(this.assistantText);
   }
-  thinkingDelta(text: string): void {
+  thinkingDelta(text: string, replay = false): void {
     this.breakGroup();
     if (!this.thinking) {
       this.endAssistant();
-      this.thinking = new ThinkingBlock(); this.thinking.expanded = this.expanded;
+      this.thinking = new ThinkingBlock(replay ? undefined : this.clock);
+      this.thinking.expanded = this.expanded || this.preferences.thinking === 'ungrouped';
       this.expandable.push(this.thinking); this.addChild(this.thinking);
     }
     this.thinking.append(text);
   }
-  finishThinking(): void { if (this.thinking) this.thinking.live = false; this.thinking = undefined; }
+  finishThinking(): void { this.thinking?.finish(); this.thinking = undefined; }
   toolStarted(call: ToolStart): void {
     if (call.agentId === 'main') this.beginAssistant(false);
     const id = key(call.agentId, call.toolCallId);
@@ -455,7 +493,7 @@ export class ConversationTranscript extends Container {
     const reads = call.name === 'Read';
     let group = reads && this.readGroup?.agentId === call.agentId ? this.readGroup : undefined;
     if (!group) {
-      group = new ToolGroup(call.agentId); group.expanded = this.expanded;
+      group = new ToolGroup(call.agentId, () => this.preferences.toolCallDensity); group.expanded = this.expanded;
       this.expandable.push(group); this.addChild(group);
     }
     this.readGroup = reads ? group : undefined;
@@ -491,6 +529,18 @@ export class ConversationTranscript extends Container {
       card.state = 'interrupted'; card.swarm.interrupt(); this.pending.delete(id);
     }
   }
+  markTurnStarted(time: number): void { this.turnStartedAt = time; }
+  markTurnEnded(reason: string, time: number, durationMs?: number): void {
+    const start = this.turnStartedAt;
+    this.turnStartedAt = undefined;
+    if (!this.clock || (start === undefined && durationMs === undefined)) return;
+    const duration = elapsed(durationMs ?? time - start!);
+    const label = reason === 'completed' ? 'Completed' : `Turn ${reason}`;
+    this.addChild({
+      render: width => ['', dim(truncateToWidth(`  ${label} in ${duration} · ${completedTime.format(time)}`, width, '…'))],
+      invalidate() {},
+    });
+  }
   replayMessage(message: ContextMessage): void {
     if (message.role === 'system' || message.origin?.kind === 'injection') return;
     const parts = typeof message.content === 'string' ? [{ type: 'text' as const, text: message.content }] : message.content;
@@ -510,7 +560,7 @@ export class ConversationTranscript extends Container {
     if (message.role === 'user') { this.finishTurn(); this.userMessage(text); return; }
     this.beginAssistant(false);
     for (const part of parts) {
-      if (part.type === 'think' && !part.hidden) this.thinkingDelta(part.think);
+      if (part.type === 'think' && !part.hidden) this.thinkingDelta(part.think, true);
       else if (part.type === 'text' && part.text) this.delta(part.text);
       else if (part.type !== 'think' && part.type !== 'text') this.delta(`[${part.type} attachment]`);
     }

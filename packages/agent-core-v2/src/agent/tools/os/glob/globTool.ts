@@ -1,7 +1,7 @@
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { normalize, resolve } from 'pathe';
+import { dirname, normalize, relative, resolve } from 'pathe';
 
 import { ensureRgPath, rgUnavailableMessage, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
+import type { Environment } from '#/environment/environment';
 import {
   DEFAULT_TIMEOUT_MS,
   MAX_OUTPUT_BYTES,
@@ -10,10 +10,10 @@ import {
 } from '#/os/backends/node-local/tools/runRg';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
-import { IAgentRuntimeService, inspectAgentRuntime } from '#/agent/runtimeBinding/agentRuntime';
-import { unwrapErrorCause } from '#/_base/errors/errors';
-import { RuntimeWorkspaceView } from '#/runtime/runtimeWorkspaceView';
+import { acquireOrWhenReady, IAgentEnvironmentService, pinnedGeneration } from '#/agent/environmentBinding/agentEnvironment';
+import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -25,6 +25,7 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   isWithinDirectory,
   resolveToolPath,
@@ -66,7 +67,7 @@ export class GlobTool implements IGlobTool {
   readonly parameters: Record<string, unknown> = toInputJsonSchema(GlobInputSchema);
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
-    @IAgentRuntimeService private readonly runtime: IAgentRuntimeService,
+    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
@@ -74,78 +75,87 @@ export class GlobTool implements IGlobTool {
   ) {}
 
   get description(): string {
-    return inspectAgentRuntime(this.runtime).environment.pathClass === 'win32'
+    return this.environment.inspect().host?.pathClass === 'win32'
       ? globDescription + WINDOWS_PATH_HINT
       : globDescription;
   }
 
-  private workspaceConfig(view: RuntimeWorkspaceView): WorkspaceConfig {
+  private workspaceConfig(view: EnvironmentWorkspaceView): WorkspaceConfig {
     return { workspaceDir: view.workDir, additionalDirs: view.additionalDirs };
   }
 
   async resolveExecution(args: GlobInput): Promise<ToolExecution> {
-    const inspected = inspectAgentRuntime(this.runtime);
-    const view = new RuntimeWorkspaceView(inspected, {
-      workDir: this.workspaceCtx.workDir,
-      additionalDirs: [
-        ...this.workspaceCtx.additionalDirs,
-        ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
-      ],
-    });
-    const env = { _serviceBrand: undefined, ...inspected.environment, ready: Promise.resolve() };
-    const workspace = this.workspaceConfig(view);
-    const target = await resolveToolPath(inspected.fs!, args.path ?? workspace.workspaceDir, {
-      env,
-      workspace,
-      operation: 'search',
-      policy: { guardMode: 'absolute-outside-allowed', checkSensitive: false },
-    }, this.bootstrap);
-    const searchRoots = [target.path];
+    const resolutionLease = await acquireOrWhenReady(this.environment, ['fs']);
+    try {
+      const inspected = resolutionLease.environment;
+      const expectedGeneration = pinnedGeneration(inspected);
+      const view = new EnvironmentWorkspaceView(inspected, {
+        workDir: this.workspaceCtx.workDir,
+        additionalDirs: [
+          ...this.workspaceCtx.additionalDirs,
+          ...(this.skillCatalog?.catalog.getSkillRoots() ?? []),
+        ],
+      });
+      const env = { _serviceBrand: undefined, ...view.host, ready: Promise.resolve() };
+      const workspace = this.workspaceConfig(view);
+      const target = await resolveToolPath(inspected.fs!, args.path ?? workspace.workspaceDir, {
+        env,
+        shellPathBridge: view.shellPathBridge,
+        workspace,
+        operation: 'search',
+        policy: { guardMode: 'absolute-outside-allowed', checkSensitive: false },
+      }, this.bootstrap);
+      const searchRoots = [target.path];
 
-    const detailParts: string[] = [`pattern: ${args.pattern}`];
-    if (args.path !== undefined) {
-      detailParts.push(`path: ${args.path}`);
-    }
-    if (args.include_ignored === true) {
-      detailParts.push('include_ignored: true');
-    }
+      const detailParts: string[] = [`pattern: ${args.pattern}`];
+      if (args.path !== undefined) {
+        detailParts.push(`path: ${args.path}`);
+      }
+      if (args.include_ignored === true) {
+        detailParts.push('include_ignored: true');
+      }
 
-    return {
-      accesses: ToolAccesses.file('search', target.path, { recursive: true, requestedPath: target.requestedPath }),
-      description: `Searching ${args.pattern}`,
-      display: {
-        kind: 'file_io',
-        operation: 'glob',
-        path: searchRoots[0]!,
-        detail: detailParts.join(', '),
-      },
-      approvalRule: literalRulePattern(this.name, args.pattern),
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
-      execute: async ({ signal }) => {
-        const lease = this.runtime.acquire(['fs', 'process']);
-        try {
-          if (lease.runtime.identity.generation !== inspected.identity.generation) {
-            return { isError: true, output: 'Runtime changed before execution. Retry the tool call.' };
+      return {
+        accesses: ToolAccesses.file('search', target.path, { recursive: true, requestedPath: target.requestedPath }),
+        description: `Searching ${args.pattern}`,
+        display: {
+          kind: 'file_io',
+          operation: 'glob',
+          path: searchRoots[0]!,
+          detail: detailParts.join(', '),
+        },
+        approvalRule: literalRulePattern(this.name, args.pattern),
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
+        execute: async ({ signal }) => {
+          const lease = await acquireOrWhenReady(this.environment, ['fs', 'process']);
+          try {
+            if (expectedGeneration !== undefined && lease.environment.identity.generation !== expectedGeneration) {
+              return { isError: true, output: 'Environment changed before execution. Retry the tool call.' };
+            }
+            await target.assertUnchanged(lease.environment.fs!);
+            return await this.execution(
+              lease.environment,
+              lease.environment.fs!,
+              lease.environment.process!,
+              env,
+              workspace,
+              args,
+              signal,
+              searchRoots,
+              target.isCredentialPath,
+            );
+          } finally {
+            lease.dispose();
           }
-          await target.assertUnchanged(lease.runtime.fs!);
-          return await this.execution(
-            lease.runtime.fs!,
-            lease.runtime.process!,
-            env,
-            workspace,
-            args,
-            signal,
-            searchRoots,
-            target.isCredentialPath,
-          );
-        } finally {
-          lease.dispose();
-        }
-      },
-    };
+        },
+      };
+    } finally {
+      resolutionLease.dispose();
+    }
   }
 
   private async execution(
+    environment: Environment,
     fs: IHostFileSystem,
     processService: IHostProcessService,
     env: IHostEnvironment,
@@ -163,7 +173,7 @@ export class GlobTool implements IGlobTool {
         return { isError: true, output: `${searchRoot} is not a directory` };
       }
     } catch (error) {
-      if (errorCode(error) === 'ENOENT') {
+      if (isHostFsNotFound(error)) {
         return { isError: true, output: `${searchRoot} does not exist` };
       }
       return { isError: true, output: error instanceof Error ? error.message : String(error) };
@@ -175,9 +185,10 @@ export class GlobTool implements IGlobTool {
 
     let rgPath: string;
     try {
-      const resolution = await ensureRgPath(createRgProbe(processService), {
+      const resolution = await ensureRgPath(createRgProbe(processService, globSearchCwd(workspace.workspaceDir, env.pathClass)), {
         signal,
         allowCachedFallback: true,
+        environment,
         resolveRegion: () => this.auth?.getRegion(),
       });
       rgPath = resolution.path;
@@ -192,14 +203,15 @@ export class GlobTool implements IGlobTool {
         return { isError: true, output: 'Glob aborted' };
       }
       this.telemetry.track2('glob_tool_rg_fallback', { outcome: 'failed' });
-      return { isError: true, output: rgUnavailableMessage(error) };
+      return { isError: true, output: rgUnavailableMessage(error, environment) };
     }
 
+    const searchCwd = globSearchCwd(searchRoot, env.pathClass);
     let run;
     try {
-      run = await runRgOnce(processService, buildRgArgs(rgPath, args), signal, { cwd: searchRoot });
+      run = await runRgOnce(processService, buildRgArgs(rgPath, args, false, searchRoot, searchCwd), signal, { cwd: searchCwd });
     } catch (error) {
-      return { isError: true, output: formatSpawnError(error) };
+      return { isError: true, output: formatSpawnError(error, environment) };
     }
     if (run.kind === 'aborted') {
       return { isError: true, output: 'Glob aborted' };
@@ -207,9 +219,9 @@ export class GlobTool implements IGlobTool {
 
     if (shouldRetryRipgrepEagain(run)) {
       try {
-        run = await runRgOnce(processService, buildRgArgs(rgPath, args, true), signal, { cwd: searchRoot });
+        run = await runRgOnce(processService, buildRgArgs(rgPath, args, true, searchRoot, searchCwd), signal, { cwd: searchCwd });
       } catch (error) {
-        return { isError: true, output: formatSpawnError(error) };
+        return { isError: true, output: formatSpawnError(error, environment) };
       }
       if (run.kind === 'aborted') {
         return { isError: true, output: 'Glob aborted' };
@@ -219,7 +231,7 @@ export class GlobTool implements IGlobTool {
     const { exitCode, stdoutText, stderrText, bufferTruncated, timedOut } = run;
 
     let traversalWarning: string | undefined;
-    if (exitCode !== 0 && exitCode !== 1 && !timedOut) {
+    if (exitCode !== 0 && exitCode !== 1 && !timedOut && !bufferTruncated) {
       const rawPathsBeforeError = splitCompletePaths(stdoutText, true);
       if (rawPathsBeforeError.length === 0) {
         return { isError: true, output: formatGlobError(searchRoot, stderrText) };
@@ -334,15 +346,16 @@ export class GlobTool implements IGlobTool {
 registerAgentToolService(IGlobTool, GlobTool, {
   name: 'Glob',
   domain: 'os/backends',
-  requiredRuntimeCapabilities: ['fs', 'process'],
+  userConfigurable: true,
+  requiredEnvironmentCapabilities: ['fs', 'process'],
 });
 
-function createRgProbe(processService: IHostProcessService): RgProbe {
+function createRgProbe(processService: IHostProcessService, cwd: string): RgProbe {
   return {
     exec: async (args) => {
       const [command, ...rest] = args;
       if (command === undefined) return { exitCode: -1 };
-      const proc = await processService.spawn(command, rest);
+      const proc = await processService.spawn(command, rest, { cwd });
       try {
         proc.stdin.end();
       } catch {
@@ -359,19 +372,44 @@ function createRgProbe(processService: IHostProcessService): RgProbe {
   };
 }
 
-function buildRgArgs(rgPath: string, args: GlobInput, singleThreaded = false): string[] {
+function globSearchCwd(searchRoot: string, pathClass: PathClass): string {
+  let cwd = searchRoot;
+  while (pathClass === 'win32' && cwd.length >= 260) {
+    const parent = dirname(cwd);
+    if (parent === cwd) break;
+    cwd = parent;
+  }
+  return cwd;
+}
+
+function buildRgArgs(
+  rgPath: string,
+  args: GlobInput,
+  singleThreaded = false,
+  searchRoot = '.',
+  cwd = searchRoot,
+): string[] {
+  const prefix = relative(cwd, searchRoot).replace(/[\\*?[\]{}!]/g, '\\$&');
+  const searchGlob = (pattern: string): string => {
+    if (cwd === searchRoot) return pattern;
+    const negative = pattern.startsWith('!');
+    const body = negative ? pattern.slice(1) : pattern;
+    if (body.length === 0) return pattern;
+    const anchored = body.startsWith('/') || body.replace(/\/$/, '').includes('/');
+    return `${negative ? '!' : ''}${prefix}/${anchored ? body.replace(/^\//, '') : `**/${body}`}`;
+  };
   const cmd: string[] = [rgPath, '--no-config'];
   if (singleThreaded) cmd.push('-j', '1');
   cmd.push('--files', '--hidden', '--sortr=modified');
   for (const dir of VCS_DIRECTORIES_TO_EXCLUDE) {
-    cmd.push('--glob', `!${dir}`);
+    cmd.push('--glob', searchGlob(`!${dir}`));
   }
-  cmd.push('--glob', args.pattern);
+  cmd.push('--glob', searchGlob(args.pattern));
   for (const glob of SENSITIVE_GLOBS_TO_EXCLUDE) {
-    cmd.push('--glob', `!${glob}`);
+    cmd.push('--glob', searchGlob(`!${glob}`));
   }
   if (args.include_ignored) cmd.push('--no-ignore');
-  cmd.push('.');
+  cmd.push(cwd === searchRoot ? '.' : searchRoot);
   return cmd;
 }
 
@@ -390,21 +428,12 @@ function formatGlobWarning(stderr: string): string {
     : 'Glob completed with warnings; some directories could not be read.';
 }
 
-function formatSpawnError(error: unknown): string {
-  return errorCode(error) === 'ENOENT'
-    ? rgUnavailableMessage(error)
+function formatSpawnError(error: unknown, environment: Environment): string {
+  return isHostFsNotFound(error)
+    ? rgUnavailableMessage(error, environment)
     : error instanceof Error
       ? error.message
       : String(error);
-}
-
-function errorCode(error: unknown): string | undefined {
-  const unwrapped = unwrapErrorCause(error);
-  if (unwrapped !== null && typeof unwrapped === 'object' && 'code' in unwrapped) {
-    const code = (unwrapped as { code?: unknown }).code;
-    return typeof code === 'string' ? code : undefined;
-  }
-  return undefined;
 }
 
 export function splitCompletePaths(stdoutText: string, truncatedOutput: boolean): string[] {

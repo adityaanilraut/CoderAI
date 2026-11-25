@@ -6,7 +6,19 @@ import { parse, stringify } from 'smol-toml';
 import { z } from 'zod';
 
 export const STATUS_LINE_ITEMS = ['mode', 'goal', 'model', 'tasks', 'cwd', 'git', 'tips'] as const;
+export const TOOL_CALL_DENSITIES = ['compact', 'balanced', 'detailed', 'ungrouped'] as const;
+export const THINKING_STYLES = ['grouped', 'ungrouped'] as const;
 const fileSchema = z.object({
+  follow_up_behavior: z.enum(['queue', 'steer']).optional(),
+  copy_on_select: z.boolean().optional(),
+  transcript: z.object({
+    tool_call_density: z.enum(TOOL_CALL_DENSITIES).optional(),
+    thinking: z.enum(THINKING_STYLES).optional(),
+  }).passthrough().optional(),
+  completion: z.object({
+    show_hidden: z.boolean().optional(),
+    follow_gitignore: z.boolean().optional(),
+  }).passthrough().optional(),
   theme: z.string().optional(), tui_mode: z.string().optional(),
   render_latex: z.boolean().optional(), disable_paste_burst: z.boolean().optional(), auto_session_title: z.boolean().optional(),
   editor: z.object({ command: z.string().optional() }).passthrough().optional(),
@@ -16,11 +28,19 @@ const fileSchema = z.object({
 }).passthrough();
 export type TuiConfigPatch = z.infer<typeof fileSchema>;
 export interface TuiConfig {
+  followUpBehavior: NonNullable<TuiConfigPatch['follow_up_behavior']>;
+  copyOnSelect: boolean;
+  transcript: { toolCallDensity: (typeof TOOL_CALL_DENSITIES)[number]; thinking: (typeof THINKING_STYLES)[number] };
+  completion: { showHidden: boolean; followGitignore: boolean };
   theme: string; tuiMode: 'regular' | 'fullscreen'; renderLatex: boolean; disablePasteBurst: boolean; autoSessionTitle: boolean;
   editorCommand: string; notifications: { enabled: boolean; condition: 'unfocused' | 'always' };
   markdown: { mermaid: 'off' | 'final' }; statusLine: { items: (typeof STATUS_LINE_ITEMS)[number][] | null; command: string };
 }
 export const DEFAULT_TUI_CONFIG: TuiConfig = {
+  followUpBehavior: 'queue',
+  copyOnSelect: true,
+  transcript: { toolCallDensity: 'balanced', thinking: 'grouped' },
+  completion: { showHidden: false, followGitignore: true },
   theme: 'auto', tuiMode: 'regular', renderLatex: true, disablePasteBurst: false, autoSessionTitle: true,
   editorCommand: '', notifications: { enabled: true, condition: 'unfocused' }, markdown: { mermaid: 'final' }, statusLine: { items: null, command: '' },
 };
@@ -41,6 +61,16 @@ export async function loadTuiConfig(home: string, warn: (message: string) => voi
     const known = (STATUS_LINE_ITEMS as readonly string[]).includes(item); if (!known) warn(`Ignoring unknown status_line item: ${item}`); return known;
   });
   return {
+    followUpBehavior: raw.follow_up_behavior ?? DEFAULT_TUI_CONFIG.followUpBehavior,
+    copyOnSelect: raw.copy_on_select ?? DEFAULT_TUI_CONFIG.copyOnSelect,
+    transcript: {
+      toolCallDensity: raw.transcript?.tool_call_density ?? DEFAULT_TUI_CONFIG.transcript.toolCallDensity,
+      thinking: raw.transcript?.thinking ?? DEFAULT_TUI_CONFIG.transcript.thinking,
+    },
+    completion: {
+      showHidden: raw.completion?.show_hidden ?? DEFAULT_TUI_CONFIG.completion.showHidden,
+      followGitignore: raw.completion?.follow_gitignore ?? DEFAULT_TUI_CONFIG.completion.followGitignore,
+    },
     theme: raw.theme || 'auto', tuiMode: raw.tui_mode === 'fullscreen' ? 'fullscreen' : 'regular',
     renderLatex: raw.render_latex ?? true, disablePasteBurst: raw.disable_paste_burst ?? false, autoSessionTitle: raw.auto_session_title ?? true,
     editorCommand: raw.editor?.command?.trim() ?? '',
@@ -49,7 +79,7 @@ export async function loadTuiConfig(home: string, warn: (message: string) => voi
     statusLine: { items: items ? [...new Set(items)] : null, command: raw.status_line?.command?.trim() ?? '' },
   };
 }
-/** Serialize read/merge/atomic-replace, preserving unknown preferences and Phase 3 settings. */
+/** Serialize read/merge/atomic-replace, preserving unknown preferences. */
 export async function saveTuiConfig(home: string, patch: TuiConfigPatch): Promise<void> {
   await mkdir(home, { recursive: true, mode: 0o700 });
   const configPath = join(home, 'tui.toml');
@@ -57,7 +87,7 @@ export async function saveTuiConfig(home: string, patch: TuiConfigPatch): Promis
   try {
     const raw = await readRaw(home);
     const merged = { ...raw, ...patch };
-    for (const key of ['editor', 'notifications', 'markdown', 'status_line'] as const) {
+    for (const key of ['editor', 'notifications', 'markdown', 'status_line', 'transcript', 'completion'] as const) {
       if (patch[key]) merged[key] = { ...raw[key], ...patch[key] } as never;
     }
     fileSchema.parse(merged);

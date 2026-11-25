@@ -13,11 +13,26 @@ export async function fixture() {
   await writeFile(join(cwd, 'input.txt'), 'hello fixture\n');
   await writeFile(join(cwd, 'AGENTS.md'), 'Use the fixture convention: TEST_INSTRUCTION_42.\n');
   const requests = [];
+  const predictionAborts = [];
   const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : {};
     requests.push(body);
     const serialized = JSON.stringify(body.messages ?? []);
+    if (serialized.includes('[SUGGESTION MODE: Suggest what the user might naturally type next')) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.flushHeaders();
+      if (serialized.includes('SCENARIO phase3-predict-slow')) {
+        res.on('close', () => { if (!res.writableEnded) predictionAborts.push(body); });
+        return;
+      }
+      const prediction = JSON.stringify({ show: 'yes', message: 'run the fixture checks' });
+      const chunk = (delta, finish_reason) => ({ id: 'prediction-fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] });
+      res.write(`data: ${JSON.stringify(chunk({ role: 'assistant', content: prediction }, null))}\n\n`);
+      res.write(`data: ${JSON.stringify(chunk({}, 'stop'))}\n\n`);
+      res.end('data: [DONE]\n\n');
+      return;
+    }
     if (serialized.includes('SCENARIO ui-retry') && requests.filter(request => JSON.stringify(request.messages ?? []).includes('SCENARIO ui-retry')).length === 1) {
       res.writeHead(429, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'Fixture rate limit; retry shortly', type: 'rate_limit_error' } })); return;
@@ -35,6 +50,15 @@ export async function fixture() {
     }
     if (serialized.includes('SCENARIO auth')) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'Invalid test credential', type: 'authentication_error' } })); return; }
     if (serialized.includes('SCENARIO missing-model')) { res.writeHead(404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'Model does not exist', type: 'invalid_request_error', code: 'model_not_found' } })); return; }
+    const phase2Messages = body.messages ?? [];
+    const phase2Index = phase2Messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('SCENARIO phase2-'));
+    const phase2Prompt = JSON.stringify(phase2Messages[phase2Index]?.content ?? '');
+    const phase2Results = phase2Messages.slice(phase2Index + 1).filter(message => message.role === 'tool');
+    if (phase2Prompt.includes('SCENARIO phase2-hold-child') ||
+      (phase2Prompt.includes('SCENARIO phase2-busy-goal') && !serialized.includes('keep the seed'))) {
+      req.socket.on('close', () => res.destroy());
+      return;
+    }
     if (serialized.includes('SCENARIO goal-pause') && requests.filter(r => JSON.stringify(r.messages ?? []).includes('SCENARIO goal-pause')).length === 1) { req.socket.on('close', () => res.destroy()); return; }
     if (serialized.includes('SCENARIO wait') && !serialized.includes('recovered') && !serialized.includes('This is a side-channel conversation with the user.')) { req.socket.on('close', () => res.destroy()); return; }
     let content = 'Hello from the deterministic provider.';
@@ -54,7 +78,29 @@ export async function fixture() {
     const phase5Index = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('SCENARIO phase5-'));
     const phase5Prompt = JSON.stringify(messages[phase5Index]?.content ?? '');
     const phase5Results = messages.slice(phase5Index + 1).filter(message => message.role === 'tool');
-    if (phase5Prompt.includes('SCENARIO phase5-write')) {
+    const phase3Index = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('SCENARIO phase3-'));
+    const phase3Prompt = JSON.stringify(messages[phase3Index]?.content ?? '');
+    const phase3Results = messages.slice(phase3Index + 1).filter(message => message.role === 'tool');
+    if (phase3Prompt.includes('SCENARIO phase3-child')) {
+      if (!phase3Results.length) call = ['Write', { path: 'phase3-child.txt', content: 'Child fixture' }];
+      content = 'Child fixture finished.';
+    } else if (phase3Prompt.includes('SCENARIO phase3-question')) {
+      if (!phase3Results.length) call = ['AskUserQuestion', { questions: [{ question: 'Choose a color?', header: 'Color', options: [{ label: 'Red' }, { label: 'Blue' }], multi_select: false }] }];
+      content = 'Question answered.';
+    } else if (phase3Prompt.includes('SCENARIO phase3-spawn')) {
+      if (!phase3Results.length) call = ['Agent', { description: 'Phase 3 fixture child', prompt: 'SCENARIO phase3-child' }];
+      content = 'Parent fixture finished.';
+    } else if (phase2Prompt.includes('SCENARIO phase2-foreground')) {
+      if (!phase2Results.length) call = ['Bash', { command: 'echo phase2-foreground-live; exec sleep 30', description: 'Phase 2 foreground shell', timeout: 40 }];
+      content = 'Foreground Bash returned to its parent.';
+    } else if (phase2Prompt.includes('SCENARIO phase2-agent')) {
+      if (!phase2Results.length) call = ['Agent', { description: 'Phase 2 foreground agent', prompt: 'SCENARIO phase2-hold-child' }];
+      content = 'Foreground agent returned to its parent.';
+    } else if (phase2Prompt.includes('SCENARIO phase2-scope')) {
+      const path = phase2Prompt.includes('scope-user') ? 'phase2-user.txt' : 'phase2-project.txt';
+      if (!phase2Results.length) call = ['Write', { path, content: 'Persisted approval fixture' }];
+      content = 'Approval fixture finished.';
+    } else if (phase5Prompt.includes('SCENARIO phase5-write')) {
       call = [['Write', { path: 'input.txt', content: 'changed first\n' }], ['Write', { path: 'created.txt', content: 'first\n' }]][phase5Results.length];
       content = 'First file turn complete.';
     } else if (phase5Prompt.includes('SCENARIO phase5-edit')) {
@@ -150,7 +196,7 @@ export async function fixture() {
       if (results.length === 0) call = ['Bash', { command: "trap '' TERM; echo $$ > stubborn.pid; exec sleep 30", timeout: 45 }];
       content = 'Shell completed.';
     } else if (serialized.includes('SCENARIO invalid-tool')) {
-      if (results.length === 0) call = ['Write', { path: 'missing-content.txt' }];
+      if (results.length === 0 && !serialized.includes('arguments were invalid')) call = ['Write', { path: 'missing-content.txt' }];
       content = 'Validation returned to model.';
     } else if (serialized.includes('SCENARIO outside')) {
       if (results.length === 0) call = ['Read', { path: join(root, 'outside.txt') }];
@@ -165,6 +211,10 @@ export async function fixture() {
     const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${results.length}`, type: 'function', function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } : { role: 'assistant', content };
     const chunk = d => ({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta: d, finish_reason: null }] });
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (phase3Prompt.includes('SCENARIO phase3-thinking')) {
+      res.write(`data: ${JSON.stringify(chunk({ reasoning_content: 'Early thinking fixture line.\nAnother thinking line.\nFinal thinking preview.\nStill thinking.' }))}\n\n`);
+      await new Promise(resolve => setTimeout(resolve, 2400));
+    }
     if (serialized.includes('SCENARIO ui-transcript') && results.length === 0) {
       res.write(`data: ${JSON.stringify(chunk({ reasoning_content: 'First thinking line.\nSecond thinking line.\nThird thinking line.\nReviewing the fixture files before answering.' }))}\n\n`);
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -186,5 +236,5 @@ export async function fixture() {
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`CLI timed out\n${stdout}\n${stderr}`)); }, 20000);
     timer.unref(); child.on('close', () => clearTimeout(timer));
   });
-  return { root, home, cwd, env, requests, run, server, cleanup: async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); } };
+  return { root, home, cwd, env, requests, predictionAborts, run, server, cleanup: async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); } };
 }

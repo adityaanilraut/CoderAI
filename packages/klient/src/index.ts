@@ -1,11 +1,3 @@
-/**
- * `@coderai/klient` public surface — the transport-agnostic client facade
- * over the agent-core-v2 engine. Create a klient with one of the transport
- * entry points (`@coderai/klient/ipc` or `/memory`); everything
- * exported here behaves identically regardless of which one carried the
- * bytes.
- */
-
 export type {
   CallOptions,
   EventSourceRef,
@@ -83,6 +75,7 @@ export type {
   PromptWithSkillsResult,
   SetModelResult,
   ShellCommandResult,
+  SteerResult,
   ThinkingLevel,
   UsageStatus,
 } from './core/facade/agent.js';
@@ -92,22 +85,21 @@ export type {
   KlientEventName,
   KlientEventPayloads,
   SessionArchivedPayload,
+  SessionRestoredPayload,
   SessionMetaUpdatedPayload,
 } from './contract/global/events.js';
 export type { SessionEventPayloads } from './contract/session/events.js';
 export type { AgentEventPayloads } from './contract/agent/events.js';
 
-// Wire types re-exported for consumer convenience (type-only; the engine is
-// not pulled in at runtime for http consumers).
 export type {
   SessionListQuery,
   SessionSummary,
 } from '@coderai/agent-core-v2/app/sessionIndex/sessionIndex';
 export type { Page } from '@coderai/agent-core-v2/persistence/interface/queryStore';
 export type {
-  Workspace,
-  WorkspaceUpdate,
-} from '@coderai/agent-core-v2/app/workspace/workspace';
+  Project as Workspace,
+  ProjectUpdate as WorkspaceUpdate,
+} from '@coderai/agent-core-v2/app/project/project';
 export type {
   ConfigDiagnostic,
   ConfigInspectValue,
@@ -123,10 +115,12 @@ export type { FileMeta } from '@coderai/agent-core-v2/app/file/fileService';
 export type {
   PluginCommandDef,
   PluginInfo,
+  PluginOrigin,
   PluginSummary,
   PluginUpdateStatus,
   ReloadSummary,
 } from '@coderai/agent-core-v2/app/plugin/types';
+export type { InstallPluginInput } from '@coderai/agent-core-v2/app/plugin/plugin';
 export type {
   AgentMeta,
   SessionMeta,
@@ -156,5 +150,5 @@ export type {
   McpServerTestResult,
   McpServerTestTarget,
 } from '@coderai/agent-core-v2/app/mcpManagement/mcpManagement';
-export type { ContentPart } from '@coderai/agent-core-v2/human/llm/message';
+export type { ContentPart } from '@coderai/agent-core-v2/human/message';
 export type { PermissionMode } from '@coderai/agent-core-v2/agent/permissionPolicy/types';

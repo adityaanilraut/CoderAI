@@ -1,5 +1,5 @@
 import { inlineSkillActivations } from './inline-skills.js';
-import { eventNotice, McpAuthorizationOpener } from './event-format.js';
+import { eventNotice, McpAuthorizationOpener, ToolUpdateReader } from './event-format.js';
 import type { Event } from '@coderai/sdk';
 import type { Runtime } from './runtime.js';
 import { sanitizeTerminalText, TerminalSanitizer } from './tui/sanitize.js';
@@ -14,13 +14,15 @@ export async function headless(runtime: Runtime, prompt: string, json: boolean, 
   const terminalOutput = process.stdout.isTTY ? new TerminalSanitizer() : undefined;
   const diagnostic = (text: string) => process.stderr.write((process.stderr.isTTY ? sanitizeTerminalText(text) : text) + '\n');
   const oauth = new McpAuthorizationOpener(diagnostic);
+  const toolUpdates = new ToolUpdateReader();
   const diagnostics = (event: Event) => {
     const notice = eventNotice(event);
     if (notice) diagnostic(notice);
     switch (event.type) {
       case 'tool.call.started': diagnostic(`[tool] ${event.name}`); break;
       case 'tool.call.delta': if (event.name || event.argumentsPart) diagnostic(`[tool args] ${event.name ?? event.toolCallId}: ${event.argumentsPart ?? ''}`); break;
-      case 'tool.progress': oauth.handle(event); if (event.update.text) diagnostic(event.update.text); break;
+      case 'tool.updated': { oauth.handle(event); const update = toolUpdates.read(event); if (update) diagnostic(update.text); break; }
+      case 'tool.result': toolUpdates.finish(event.agentId, event.toolCallId); break;
       case 'session.meta.updated': { const title = event.title ?? event.patch?.['title']; if (typeof title === 'string') diagnostic(`Session title: ${title}`); break; }
       case 'skill.activated': diagnostic(`Skill activated: ${event.skillName}`); break;
       case 'subagent.spawned': diagnostic(`Agent ${event.subagentId} · ${event.subagentName} · started`); break;
@@ -81,7 +83,7 @@ export async function headless(runtime: Runtime, prompt: string, json: boolean, 
         goalRequest = { objective, replace }; actualPrompt = objective;
       }
     }
-    let dispatch: ((current: typeof session, promptId: string, signal: AbortSignal) => Promise<void>) | undefined;
+    let dispatch: ((current: typeof session, promptId: string, signal: AbortSignal) => Promise<unknown>) | undefined;
     const invocation = !goalMatch ? prompt.trim().match(/^\/(\S+)(?:\s+([\s\S]*))?$/) : null;
     let skill: string | undefined;
     let plugin: { pluginId: string; name: string } | undefined;

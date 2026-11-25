@@ -1,5 +1,6 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -10,13 +11,14 @@ const META_KEY = 'state.json';
 export const SESSION_INDEX_SCAN_CACHE_DIR = '.index-cache';
 
 const SCAN_CACHE_KEY = 'scan.json';
-const SCAN_CACHE_VERSION = 1;
+const SCAN_CACHE_VERSION = 2;
 
 export interface SessionScanCacheEntry {
   readonly ws: string;
   readonly meta: string;
   readonly mtimeMs: number;
   readonly size: number;
+  readonly primaryDir?: string;
   readonly summary: SessionSummary;
 }
 
@@ -46,6 +48,7 @@ function isScanCacheEntryShape(value: unknown): value is SessionScanCacheEntry {
     Number.isFinite(entry['mtimeMs']) &&
     typeof entry['size'] === 'number' &&
     Number.isFinite(entry['size']) &&
+    (entry['primaryDir'] === undefined || typeof entry['primaryDir'] === 'string') &&
     summary !== null &&
     typeof summary === 'object' &&
     typeof (summary as Record<string, unknown>)['id'] === 'string' &&
@@ -150,6 +153,8 @@ export function buildSessionSummary(fields: {
   id: string;
   workspaceId: string;
   cwd?: string;
+  environmentId?: string;
+  environmentCwd?: string;
   title?: string;
   lastPrompt?: string;
   createdAt: number;
@@ -163,6 +168,8 @@ export function buildSessionSummary(fields: {
     id: fields.id,
     workspaceId: fields.workspaceId,
     cwd: fields.cwd,
+    environmentId: fields.environmentId,
+    environmentCwd: fields.environmentCwd,
     title: fields.title,
     lastPrompt: fields.lastPrompt,
     createdAt: fields.createdAt,
@@ -191,6 +198,8 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
     a.id === b.id &&
     a.workspaceId === b.workspaceId &&
     a.cwd === b.cwd &&
+    a.environmentId === b.environmentId &&
+    a.environmentCwd === b.environmentCwd &&
     a.title === b.title &&
     a.lastPrompt === b.lastPrompt &&
     a.createdAt === b.createdAt &&
@@ -202,7 +211,7 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
   );
 }
 
-export async function listWorkspaceIds(
+export async function listProjectIds(
   storage: IFileSystemStorageService,
   sessionsScope: string,
 ): Promise<readonly string[]> {
@@ -224,20 +233,29 @@ export async function readSessionSummary(
   sessionsScope: string,
   workspaceId: string,
   sessionId: string,
+  primaryDir?: string,
   failOnUnreadable = false,
 ): Promise<SessionSummary | undefined> {
   const base = `${sessionsScope}/${workspaceId}/${sessionId}`;
-  const meta = (await readMeta(docs, base, failOnUnreadable)) ?? (await readMeta(docs, `${base}/${META_SCOPE}`, failOnUnreadable));
+  const meta =
+    (await readMeta(docs, base, failOnUnreadable)) ??
+    (await readMeta(docs, `${base}/${META_SCOPE}`, failOnUnreadable));
   if (meta === undefined) return undefined;
   const rawCustom = meta['custom'];
   const custom =
     rawCustom !== null && typeof rawCustom === 'object' && !Array.isArray(rawCustom)
       ? (rawCustom as Record<string, unknown>)
       : undefined;
+  const environmentId = typeof meta['environmentId'] === 'string' ? meta['environmentId'] : undefined;
+  const environmentCwd = typeof meta['environmentCwd'] === 'string'
+    ? meta['environmentCwd']
+    : undefined;
   return buildSessionSummary({
     id: sessionId,
     workspaceId,
-    cwd: recoverCwd(meta),
+    cwd: sessionWorkDir({ cwd: recoverCwd(meta), environmentId, environmentCwd }, primaryDir),
+    environmentId,
+    environmentCwd,
     title: typeof meta['title'] === 'string' ? meta['title'] : undefined,
     lastPrompt: typeof meta['lastPrompt'] === 'string' ? meta['lastPrompt'] : undefined,
     createdAt: parseTime(meta['createdAt']),

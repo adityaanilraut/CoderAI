@@ -107,6 +107,29 @@ test('custom providers use a protocol selector', async () => {
   assert.equal(f.config.providers.custom.type, 'anthropic');
 });
 
+test('editing an OpenAI provider can keep its standard environment credential', async () => {
+  const f = fixture(['5', '1', '1', '', '', '1', '0'], {
+    providers: { openai: { type: 'openai', baseUrl: 'https://api.openai.com/v1' } },
+  });
+  await runSetup(f.runtime, f.prompt, noDiscovery);
+  assert.equal(f.config.providers.openai.apiKeyEnv, 'OPENAI_API_KEY');
+});
+
+test('setup exposes Bedrock as a preset and a custom protocol, and supports Vertex AI ADC', async () => {
+  const bedrock = fixture(['1', '7', '', '', '1', 'us-west-2', 'developer', '2', '0']);
+  await runSetup(bedrock.runtime, bedrock.prompt, noDiscovery);
+  assert.deepEqual(bedrock.config.providers.bedrock, { type: 'bedrock', env: { AWS_REGION: 'us-west-2', AWS_PROFILE: 'developer' } });
+
+  const custom = fixture(['1', '6', 'custom-aws', '7', '', '1', '', '', '2', '0']);
+  await runSetup(custom.runtime, custom.prompt, noDiscovery);
+  assert.equal(custom.config.providers['custom-aws'].type, 'bedrock');
+  assert.equal(custom.config.providers['custom-aws'].apiKeyEnv, undefined);
+
+  const vertex = fixture(['1', '8', '', '', '1', 'sample-project', 'global', '2', '0']);
+  await runSetup(vertex.runtime, vertex.prompt, noDiscovery);
+  assert.deepEqual(vertex.config.providers.vertex, { type: 'vertexai', project: 'sample-project', location: 'global' });
+});
+
 const terminal = (f, actions) => new Promise((done, reject) => {
   const child = spawn('python3', [resolve('test/terminal.py')], { stdio: ['pipe', 'pipe', 'pipe'] });
   let out = ''; let err = ''; child.stdout.on('data', c => out += c); child.stderr.on('data', c => err += c);

@@ -168,7 +168,7 @@ The approval window shows the action and a scrollable preview. Use ↑/↓ and E
 | `/attach PATH`, `/attach list`, `/attach clear` | Stage media for the next prompt |
 | `/btw [QUESTION\|close]` | Ask an in-session side question, send follow-ups, or close the panel |
 | `/auto-title [on\|off]` | Configure automatic session title generation |
-| `/copy` | Request that the terminal copy the last assistant message using OSC 52 |
+| `/copy` | Copy the last assistant message |
 | `/editor COMMAND` | Save the external editor command; `default` restores `$VISUAL` / `$EDITOR` |
 | `/steer TEXT` | Redirect active work through the engine's steering queue |
 | `/quit` | Save and exit |
@@ -301,6 +301,15 @@ tui_mode = "regular"
 render_latex = true
 disable_paste_burst = false
 auto_session_title = true
+copy_on_select = true
+
+[transcript]
+tool_call_density = "balanced" # compact, balanced, detailed, or ungrouped
+thinking = "grouped" # or "ungrouped"
+
+[completion]
+show_hidden = false
+follow_gitignore = true
 
 [editor]
 command = "" # Falls back to VISUAL / EDITOR; /editor default clears the override
@@ -319,7 +328,13 @@ items = ["mode", "goal", "model", "tasks", "cwd", "git", "tips"]
 
 Set `tui_mode = "fullscreen"` for a scrollable transcript with a docked editor and status area. Restart CoderAI after changing terminal modes; `/reload-tui` applies other preferences live. Fullscreen supports PgUp/PgDn, Home/End, mouse wheel scrolling, text selection and clickable HTTP(S) links. Ctrl+Shift+F opens transcript search; `/` also opens it while scrolled away from the bottom with empty input. Enter and Shift+Enter move through matches; Esc closes search and restores the draft. Mermaid diagrams render after a reply finishes; unsupported, invalid or overly wide diagrams retain their source with a reason. LaTeX, Mermaid, paste detection, editor, notifications, titles, theme, and status slots apply live. A custom status command receives a JSON snapshot on stdin; its first output line replaces the first footer line. Commands run at most once per second with a 300 ms deadline and bounded output; failures retain the last successful line, or the built-in slots if there is none. Unknown preferences are preserved when saving. Invalid TOML is reported and is never silently overwritten. Existing `~/.coderai/theme` files are a migration fallback; `tui.toml` takes precedence, and `/theme` also updates the legacy file for compatibility.
 
+Fullscreen shows elapsed thinking time and marks the end of a turn with its duration and local time. Ctrl+O expands tool and thinking details, including during streaming. The tool density and thinking choices in `/settings` preview each layout as you move through the options. CoderAI uses regular mode in tmux control mode (`tmux -CC`), Termux, and `TERM=dumb`. Set `KIMI_CODE_TUI_ANIMATION_FPS` to a whole number from 1 to 60 to adjust the shared animation clock.
+
+Drag to select text in the fullscreen transcript or a dialog. Ctrl+C or Cmd+C copies the selection. Turn off `copy_on_select` to copy only on demand. CoderAI uses the local system clipboard outside SSH and mosh and can fall back to a tmux paste buffer. Set `KIMI_CODE_CLIPBOARD_OSC52=1` to also request a write to the outer terminal clipboard. With tmux, the outer terminal must support OSC 52 and tmux must allow passthrough. Supported terminals can also receive OSC 7501 updates for the main agent and subagents. In tmux, OSC 7501 uses passthrough when terminal support is known, for example in Rex or when you set `PI_PROGRAM_STATUS=1`.
+
 Experiments are resolved by the engine, including environment overrides. Tool Select uses the upstream ID `tool-select` (search also accepts `tool_select`). `full_compaction` defaults on to preserve existing behavior; disabling it stops new automatic/manual compactions and context-overflow recovery without changing saved context. Environment-locked flags are visible but cannot be changed in the selector. Changes persist in `config.toml` and reload the session when needed. Tower’s tool assembly requires restarting CoderAI after its flag changes. Enabling `notify_user` can require a new session; successful `NotifyUser` deliveries appear in the Updates panel in interactive mode. Headless runs do not advertise interactive UI capabilities.
+
+Enable `prompt_prediction` in `/experiments` to request an optional next prompt from the configured model after an idle turn. Tab or Right Arrow puts the suggestion in the draft for review. Typing or navigating dismisses it.
 
 Headless prompts support `/skill:NAME [arguments]`, `/<plugin>:<command> [arguments]`, and `/goal status|pause|resume|cancel`, in addition to goal creation and replacement. Skills and plugin commands activate through the engine, including staged attachments. Goal status, pause, and cancel exit with code 0 on success. Resume runs the goal and returns the goal completion exit code. The default print policy is bounded `steer`, with `exit` and `drain` available in configuration. The `--wait-background` flag requests a drain for up to five minutes or the configured ceiling, whichever is shorter. A drain that reaches its deadline with work still running produces `background_timeout` and exit code 1. Idle continuation waits use `task.print_wait_ceiling_s` or the legacy `background` setting, with a five-minute fallback. Headless mode rejects actions that still require approval under the active permission mode.
 
@@ -359,4 +374,4 @@ SDK `createSession` and `resumeSession` accept `mcpServers` for ephemeral sessio
 
 File history tracks edits made through Write/Edit (including child agents) and records final bytes at turn end. `/diff` uses the latest turn, or accepts an explicit zero-based turn ID. Snapshots retain the last five captured turns; binary changes and oversized/unavailable snapshots are identified explicitly. Undo with file restoration restores the earliest pre-turn bytes for every changed path in the withdrawn suffix, removes files created there, and recreates deleted tracked files. It overwrites subsequent edits to those paths; the selector explains this before you choose. Missing, oversized or expired backups stop restoration before files or prompts change. Shell-only edits are not tracked. Restoration does not run while a turn, queued work or compaction is active.
 
-File mentions use the engine's fuzzy file/folder suggestions with a filesystem fallback when unavailable. Inline `/skill:NAME` completions activate the skill through the engine, including queued prompts, media and `/btw`. Searchable selectors accept fuzzy queries and retain keyboard navigation and Esc cancellation. Multi-question dialogs retain answers, multiple selections and custom-answer drafts when using Esc/left to go back. Multi-question batches end with a review step; Ctrl+C cancels the batch. `/copy` emits OSC 52 for remote terminals and also tries the native clipboard or platform clipboard command, reporting whether local delivery was verified.
+File mentions use bounded engine suggestions and update the visible matches while a new lookup is pending. Enable hidden and gitignored suggestions in `/settings`; a query starting with a dot can also match hidden paths. Inline `/skill:NAME` completions activate the skill through the engine, including queued prompts, media and `/btw`. When names collide, completion shows the source and offers a source-specific command such as `/skill:review@user`. Searchable selectors accept fuzzy queries and retain keyboard navigation and Esc cancellation. Multi-question dialogs retain answers, multiple selections and custom-answer drafts when using Esc/left to go back. Multi-question batches end with a review step; Ctrl+C cancels the batch.

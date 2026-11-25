@@ -88,7 +88,7 @@ test('headless reports incomplete stream termination as a failure', { timeout: 2
   assert.equal(result.code, 1, result.stderr + result.stdout);
   const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));
   assert.equal(events.at(-1).reason, 'failed');
-  assert.match(result.stdout + result.stderr, /ended before reporting completion/);
+  assert.match(result.stdout + result.stderr, /ended without a finish event|ended before reporting completion/);
 });
 
 test('headless cancellation disconnects a stalled Google response', { timeout: 20000, skip: process.platform === 'win32' }, async t => {

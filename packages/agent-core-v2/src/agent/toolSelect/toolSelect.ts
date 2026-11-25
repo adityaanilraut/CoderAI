@@ -1,12 +1,38 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { ToolDescription as Tool } from '#human/llm/message';
+import type { ContentPart, ToolDescription as Tool } from '@coderai/core/llm/message';
 import type { ToolInfo } from '#/tool/toolContract';
+
+import type { ToolSelectTool } from './toolSelectOps';
 
 export const SELECT_TOOLS_TOOL_NAME = 'select_tools';
 
+export interface ToolSelectCapabilities {
+  readonly dynamically_loaded_tools?: boolean;
+  readonly tool_use?: boolean;
+}
+
 export interface ShapedToolEntry extends ToolInfo {
   readonly deferred?: true;
+  readonly origin?: 'initial' | 'runtime';
+}
+
+export type ToolSelectAnnouncementDisclosure =
+  | {
+      readonly kind: 'snapshot';
+      readonly revision: number;
+      readonly tools: readonly ToolSelectTool[];
+    }
+  | {
+      readonly kind: 'delta';
+      readonly revision: number;
+      readonly added: readonly ToolSelectTool[];
+      readonly removed: readonly ToolSelectTool[];
+    };
+
+export interface ToolSelectAnnouncement {
+  readonly content: readonly ContentPart[];
+  readonly disclosure: ToolSelectAnnouncementDisclosure;
 }
 
 export interface LoadToolsResult {
@@ -20,22 +46,43 @@ export interface LoadToolsResult {
   readonly consecutiveFailures: number;
   readonly suggestions: Readonly<Record<string, readonly string[]>>;
   readonly loadable: readonly string[];
+  readonly schemas: readonly Tool[];
 }
 
 export interface IAgentToolSelectService {
   readonly _serviceBrand: undefined;
 
-  enabled(): boolean;
+  enabled(capabilities?: ToolSelectCapabilities): boolean;
 
-  shapeTools(entries: readonly ToolInfo[]): readonly ShapedToolEntry[];
+  prepareForRequest(signal?: AbortSignal): Promise<void>;
 
-  shapeHistory(messages: readonly ContextMessage[]): readonly ContextMessage[];
+  prepareCatalog(signal?: AbortSignal): Promise<void>;
+
+  initialTools(): readonly Tool[];
+
+  defaultTools(disclosure?: boolean): readonly Tool[];
+
+  requestTools(
+    base: readonly Tool[] | undefined,
+    disclosure?: boolean,
+  ): readonly Tool[];
+
+  shapeTools(entries: readonly ToolInfo[], disclosure?: boolean): readonly ShapedToolEntry[];
+
+  shapeHistory(
+    messages: readonly ContextMessage[],
+    disclosure?: boolean,
+    tools?: readonly Tool[],
+    deferred?: readonly Tool[],
+  ): readonly ContextMessage[];
 
   load(names: readonly string[]): LoadToolsResult;
 
-  drainPendingToolSchemas(): readonly Tool[] | undefined;
+  loadableToolsAnnouncement(
+    lastDisclosure?: ToolSelectAnnouncementDisclosure,
+    includeSnapshot?: boolean,
+  ): ToolSelectAnnouncement | undefined;
 
-  loadableToolsAnnouncement(): string | undefined;
 }
 
 export const IAgentToolSelectService: ServiceIdentifier<IAgentToolSelectService> =

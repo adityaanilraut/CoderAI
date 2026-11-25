@@ -14,32 +14,25 @@ import type { IBuiltinSkillSource } from '#/features/skill/catalog/builtinSkillS
 import type { IUserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
 import type { IAppStateService } from '#/app/state/appState';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import type { SessionLifecycleService } from '#/workspace/sessionLifecycle/sessionLifecycleService';
-import type { IWorkspaceContext } from '#/workspace/workspaceContext/workspaceContext';
-import type { IExtraAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/extraAgentProfileLoader';
-import type { IExplicitAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/explicitAgentProfileLoader';
-import type { IPluginAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/pluginAgentProfileLoader';
-import type { IUserAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/userAgentProfileLoader';
-import type { IWorkspaceAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/workspaceAgentProfileLoader';
-import type { IWorkspaceDirs } from '#/workspace/workspaceDirs/workspaceDirs';
-import type { IWorkspaceInstructionsService } from '#/workspace/workspaceInstructions/workspaceInstructions';
-import type { IWorkspaceMcpService } from '#/workspace/workspaceMcp/workspaceMcp';
-import type { IWorkspaceSkillCatalog } from '#/features/skill/workspace/workspaceSkillCatalog';
-import type { IWorkspaceTrustStore } from '#/workspace/workspaceTrust/workspaceTrustStore';
+import type { IProjectService } from '#/app/project/project';
+import type { IProjectPersistence } from '#/app/project/projectPersistence';
+import type { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import type { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
+import type { IProjectContext } from '#/project/projectContext/projectContext';
+import type { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
+import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
+import type { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import type { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
+import type { ProgramMcpLease } from './programMcp';
+import type { ProgramWorkdir } from './programWorkdirs';
 
 export interface ProgramSessionControllerInput {
-  readonly context: IWorkspaceContext;
-  readonly fs: IHostFileSystem;
-  readonly workspaceAgentProfiles: IWorkspaceAgentProfileLoader;
-  readonly extraAgentProfiles: IExtraAgentProfileLoader;
-  readonly explicitAgentProfiles: IExplicitAgentProfileLoader;
+  readonly context: IProjectContext;
   readonly userAgentProfiles: IUserAgentProfileLoader;
   readonly pluginAgentProfiles: IPluginAgentProfileLoader;
-  readonly dirs: IWorkspaceDirs;
-  readonly skills: IWorkspaceSkillCatalog;
-  readonly instructions: IWorkspaceInstructionsService;
-  readonly mcp: IWorkspaceMcpService;
+  readonly acquireMcp: (workDir?: string) => Promise<ProgramMcpLease>;
+  readonly trust: IProjectTrust;
+  readonly acquireWorkdir: (environmentId: string, cwd: string, followsPrimary?: boolean, launchDir?: string) => Promise<ProgramWorkdir>;
   readonly onDispose: () => void;
 }
 
@@ -59,6 +52,9 @@ export interface ProgramDependencies {
   readonly builtinSkills: IBuiltinSkillSource;
   readonly userSkills: IUserFileSkillSource;
   readonly telemetry: ITelemetryService;
-  readonly trustStore: IWorkspaceTrustStore;
+  readonly docs: IAtomicDocumentStore;
+  readonly workspaces: IProjectService;
+  readonly workspaceStore: IProjectPersistence;
+  readonly trustStore: IProjectTrustStore;
   createSessionController(input: ProgramSessionControllerInput): SessionLifecycleService;
 }

@@ -14,7 +14,7 @@ import type {
   SessionForkedEvent,
   SessionWillCloseEvent,
   SessionWillCreateEvent,
-} from '#/workspace/sessionLifecycle/sessionLifecycle';
+} from '#/project/sessionLifecycle/sessionLifecycle';
 
 export interface CreateManagedSessionOptions extends CreateSessionOptions {
   readonly workspaceId?: string;
@@ -34,6 +34,11 @@ export interface ISessionManager {
   readonly onWillDeleteSession?: Event<{ readonly sessionId: string } & IWaitUntil>;
   readonly onDidArchiveSession?: Event<SessionArchivedEvent>;
   readonly onDidForkSession?: Event<SessionForkedEvent>;
+  resolveCreationEnvironment(options: CreateManagedSessionOptions): Promise<{
+    readonly workspaceId: string;
+    readonly environmentId?: string;
+    readonly environmentCwd?: string;
+  }>;
   create(options: CreateManagedSessionOptions): Promise<ISessionScopeHandle>;
   resume(sessionId: string, options?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined>;
   get(sessionId: string): ISessionScopeHandle | undefined;

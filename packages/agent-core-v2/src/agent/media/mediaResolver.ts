@@ -1,16 +1,22 @@
 import { createDecorator } from '#/_base/di/instantiation';
-import type { Message } from '#/llm-adapter/contract/message';
-import type { ModelRequester } from '#/llm-adapter/model/model-requester';
+import type { Message } from '@coderai/core/llm/message';
+import type { Model } from '#/llm-adapter/model/catalog';
+import type { InitializedLlmRequester } from '@coderai/core/llm/requester';
 
 export interface IAgentMediaResolverService {
   readonly _serviceBrand: undefined;
 
   resolve(
     messages: readonly Message[],
-    requester: ModelRequester,
+    model: Model,
+    requester: InitializedLlmRequester,
     signal?: AbortSignal,
   ): Promise<readonly Message[]>;
-  displayPaths(messages: readonly Message[]): Promise<ReadonlyMap<string, string>>;
+  recoverFailedUploads(
+    messages: readonly Message[],
+    requester: InitializedLlmRequester,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
 }
 
 export const IAgentMediaResolverService = createDecorator<IAgentMediaResolverService>(

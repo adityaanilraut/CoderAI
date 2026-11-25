@@ -4,8 +4,8 @@ import { ModelSetupRequired, type Runtime } from '../runtime.js';
 import { TerminalView } from './view.js';
 import { command, replay, help } from './commands.js';
 import { randomUUID } from 'node:crypto';
-import { describeGoal, describeMcp, describeTask, describeToolInput } from './display.js';
-import type { PromptInput, Session } from '@coderai/sdk';
+import { describeGoal, describeMcp, describeTask, describeToolInput, isDetachableTask } from './display.js';
+import type { ApprovalHandler, PromptInput, PromptSkillActivation, QuestionHandler, Session } from '@coderai/sdk';
 import { basename } from 'node:path';
 import { join } from 'node:path';
 import { copyFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
@@ -16,13 +16,17 @@ import { readClipboardMedia } from '../clipboard-media.js';
 import { MAX_MEDIA_BYTES, MAX_MEDIA_MEGABYTES, mediaKindForPath } from '@coderai/sdk/media';
 import { TurnActivity } from './activity.js';
 import { todoListFromResult } from './todos.js';
-import { renderEventNotice, McpAuthorizationOpener } from '../event-format.js';
+import { renderEventNotice, McpAuthorizationOpener, ToolUpdateReader } from '../event-format.js';
 import { openBrowser } from '../browser.js';
 import { BtwPanelController } from './btw-panel.js';
 import { loadTuiConfig, DEFAULT_TUI_CONFIG, saveAutoSessionTitle } from './config.js';
 import { AutoSessionTitle } from './session-title.js';
+import { SessionProgramStatus } from './program-status.js';
+import { availableSkillCommands } from './skill-completion.js';
 
 const commandAliases: Record<string, string> = { '/h': '/help', '/?': '/help', '/yes': '/yolo', '/thinking': '/effort', '/task': '/tasks', '/export': '/export-md', '/q': '/quit', '/auto': '/permissions auto' };
+const busyCommands = new Set(['/yolo', '/model', '/effort', '/fork']);
+const busyQueries = new Set(['/settings', '/config', '/help', '/status', '/context', '/usage', '/mcp', '/skills', '/todos', '/version']);
 type QueuedInput = { text: string; attachments: readonly string[] };
 
 export async function interactive(runtime: Runtime): Promise<void> {
@@ -35,19 +39,47 @@ export async function interactive(runtime: Runtime): Promise<void> {
   try { initialPreferences = await loadTuiConfig(runtime.harness.homeDir, message => preferenceWarnings.push(message)); }
   catch (error) { preferenceWarnings.push(`TUI preferences could not be loaded: ${String(error)}`); }
   const view = new TerminalView(runtime.harness.homeDir, runtime.options.cwd, commands, initialPreferences);
-  view.suggestFiles = (root, query) => runtime.harness.suggestFiles(root, { query, limit: 100 });
+  view.suggestFiles = (root, input) => runtime.harness.suggestFiles(root, {
+    ...input, sessionId: runtime.session?.workDir === root ? runtime.session.id : undefined,
+  });
   for (const warning of preferenceWarnings) view.notice(warning);
   const activity = new TurnActivity(view);
+  const toolUpdates = new ToolUpdateReader();
   let busy = true;
   let stopping = false;
   let shellId: string | undefined;
   let editing = false;
   let observingTurn = false;
   let pendingPrompt: string | undefined;
+  let activeTurnId: number | undefined;
+  let predictionCandidate: { session: Session; turnId: number; revision: number } | undefined;
+  const programStatus = new SessionProgramStatus(status => view.tui.terminal.setProgramStatus?.(status));
+  const resetSessionIndicators = () => {
+    predictionCandidate = undefined; view.prediction.cancel('session'); programStatus.reset();
+  };
+  const predict = () => {
+    const candidate = predictionCandidate;
+    predictionCandidate = undefined;
+    if (!candidate) return;
+    void view.prediction.start(candidate.session, candidate.turnId, async () =>
+      (await runtime.harness.getExperimentalFeatures()).some(feature => feature.id === 'prompt_prediction' && feature.enabled),
+    () => !stopping && !busy && runtime.session === candidate.session && candidate.revision === view.inputRevision && view.canShowPrediction());
+  };
+  const steering = new Map<string, (adopt?: boolean) => void>();
+  const resolveSteer = (id: string, adopt = false) => {
+    const render = steering.get(id);
+    if (!render) return;
+    steering.delete(id);
+    render(adopt);
+  };
   let runningGoal = false;
   let submissionAbort: AbortController | undefined;
   let autoTitleEnabled = true;
-  view.onPreferencesChanged = config => { autoTitleEnabled = config.autoSessionTitle; };
+  let followUpBehavior = initialPreferences.followUpBehavior;
+  view.onPreferencesChanged = config => {
+    autoTitleEnabled = config.autoSessionTitle;
+    followUpBehavior = config.followUpBehavior;
+  };
   try { await view.applyPreferences(initialPreferences); }
   catch (error) { view.notice(`TUI preferences could not be loaded: ${String(error)}`); }
   const titles = new AutoSessionTitle(runtime.harness, () => autoTitleEnabled && !stopping, (id, title) => {
@@ -56,7 +88,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
   const btw = new BtwPanelController(runtime.harness, panel => {
     view.btwPane.clear(); if (panel) view.btwPane.addChild(panel);
   }, () => view.tui.requestRender(), () => view.tui.terminal.rows, error => { if (!stopping) view.error(error); });
-  view.onSessionReloaded = () => { btw.reset(); view.agents.clear(); view.updates.clear(); oauth.clear(); view.setSessionTitle(runtime.session?.summary?.title ?? ''); };
+  view.onSessionReloaded = () => { resetSessionIndicators(); for (const id of steering.keys()) resolveSteer(id); btw.reset(); view.agents.clear(); view.updates.clear(); oauth.clear(); view.setSessionTitle(runtime.session?.summary?.title ?? ''); };
   view.onPanelScroll = direction => btw.scroll(direction);
   const oauth = new McpAuthorizationOpener(text => { if (!stopping) view.message(text); }, openBrowser);
   let agentRender: ReturnType<typeof setTimeout> | undefined;
@@ -66,12 +98,63 @@ export async function interactive(runtime: Runtime): Promise<void> {
   };
   let observedSession: Session | undefined;
   let unsubscribe: (() => void) | undefined;
+  const restoreAfterInteraction = () => {
+    if (stopping || view.dialogOpen) return;
+    if (busy) activity.waiting();
+    else view.setStatus('Idle');
+  };
+  const approve: ApprovalHandler = async request => {
+    view.prediction.cancel('activity_interaction');
+    const resume = programStatus.wait(request.agentId ?? 'main', 'permission');
+    try {
+      if (request.display.kind === 'plan_review') {
+        const options = request.display.options && request.display.options.length >= 2 ? request.display.options : [{ label: 'Approve', description: 'Approve this plan' }];
+        const choice = await view.choose(`Review plan\n${describeToolInput(request.display)}`, [
+          ...options.map((option, i) => ({ value: `approve:${i}`, label: option.label, description: option.description })),
+          { value: 'reject', label: 'Reject' }, { value: 'revise', label: 'Request revision' },
+        ]);
+        if (!choice) return { decision: 'cancelled' };
+        if (choice === 'revise') {
+          const feedback = await view.ask('What should change?', 'Enter feedback · Esc cancel');
+          return feedback.trim() ? { decision: 'rejected', selectedLabel: 'Revise', feedback } : { decision: 'cancelled' };
+        }
+        if (choice === 'reject') return { decision: 'rejected', selectedLabel: 'Reject' };
+        return { decision: 'approved', selectedLabel: options[Number(choice.slice(8))]?.label };
+      }
+      const answer = await view.approve(request);
+      const normalized = answer.trim().toLowerCase();
+      if (normalized === '/yolo' || normalized === '/yolo on') {
+        await runtime.session!.setPermission('yolo');
+        view.message('YOLO enabled · routine actions are approved automatically. Use /yolo off to return to manual approval.');
+        return { decision: 'approved' };
+      }
+      if (normalized === 'always') return { decision: 'approved', scope: 'session' };
+      if (normalized === 'always project' && request.persistentScopes?.includes('project')) return { decision: 'approved', scope: 'project' };
+      if (normalized === 'always user' && request.persistentScopes?.includes('user')) return { decision: 'approved', scope: 'user' };
+      if (normalized === 'feedback') {
+        const feedback = (await view.ask('Why should this action change?', 'Enter rejection feedback · Esc cancel')).trim();
+        return feedback ? { decision: 'rejected', feedback } : { decision: 'cancelled' };
+      }
+      if (normalized.startsWith('no:')) return { decision: 'rejected', feedback: answer.trim().slice(3).trim() || undefined };
+      return { decision: normalized === 'yes' ? 'approved' : 'rejected' };
+    } finally { resume(); restoreAfterInteraction(); }
+  };
+  const question: QuestionHandler = async request => {
+    view.prediction.cancel('activity_interaction');
+    const resume = programStatus.wait(request.agentId ?? 'main', 'question');
+    try {
+      return await view.answerQuestions(request);
+    } finally { resume(); restoreAfterInteraction(); }
+  };
   const observeBackground = async () => {
     const session = runtime.session;
     if (!session || session === observedSession) return;
     unsubscribe?.();
     if (observedSession && !observedSession.isClosed) observedSession.setStaleReloadHandler(undefined);
     if (!observedSession && startupQueue.length) queueFor(session.id).push(...startupQueue.splice(0));
+    resetSessionIndicators();
+    for (const id of steering.keys()) resolveSteer(id);
+    activeTurnId = undefined;
     btw.reset(); view.updates.clear(); view.agents.clear(); oauth.clear(); observedSession = session;
     view.setSessionTitle(session.summary?.title ?? '');
     const warnings = async () => {
@@ -83,6 +166,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
     };
     session.setStaleReloadHandler(async () => {
       if (stopping || runtime.session !== session) return;
+      resetSessionIndicators();
       btw.close(); view.agents.clear(); view.clearTranscript();
       view.message('Session changed on disk; reloaded the latest history.');
       await replay(runtime, view, true);
@@ -90,16 +174,25 @@ export async function interactive(runtime: Runtime): Promise<void> {
       view.setSessionTitle(session.summary?.title ?? '');
       await Promise.all([refreshCommands(), refreshStatus(), warnings()]);
     });
+    session.setApprovalHandler(approve);
+    session.setQuestionHandler(question);
     if (session.getResumeState()?.warning) view.notice(`Warning: ${session.getResumeState()!.warning}`);
     void warnings();
     unsubscribe = session.onEvent(event => {
       if (stopping || runtime.session !== session) return;
-      if (event.type === 'tool.progress') oauth.handle(event);
+      if (event.type === 'tool.updated') oauth.handle(event);
       if (view.updates.handle(event) && event.type === 'tool.result') { view.hideTool(event.agentId, event.toolCallId); view.tui.requestRender(); }
-      if (btw.owns(event.agentId)) return;
+      if (event.type === 'background.task.started' || event.type === 'background.task.terminated') view.prediction.cancel('activity_background');
+      else if (event.type.startsWith('subagent.')) view.prediction.cancel('activity_agent_lifecycle');
+      if (btw.owns(event.agentId)) {
+        if (event.type === 'turn.started') programStatus.updateAgent(event.agentId, 'running');
+        else if (event.type === 'turn.ended') programStatus.updateAgent(event.agentId, event.reason);
+        return;
+      }
       const record = view.agents.apply(event);
-      if (record) { view.transcript.agentActivity(record); renderAgents(); }
+      if (record) { programStatus.updateAgent(record.agentId, record.status); view.transcript.agentActivity(record); renderAgents(); }
       if (event.agentId !== 'main') return;
+      programStatus.handle(event);
       renderEventNotice(view, event);
       if (event.type === 'turn.step.interrupted') view.finishTurn(event.agentId);
       if (event.type === 'session.meta.updated') {
@@ -108,10 +201,28 @@ export async function interactive(runtime: Runtime): Promise<void> {
         void refreshStatus();
       }
       if (event.type === 'tool.list.updated') void refreshCommands().catch(error => view.error(error));
-      if (event.type === 'turn.started') pendingPrompt = undefined;
+      if (event.type === 'turn.started') {
+        predictionCandidate = undefined;
+        view.prediction.cancel('new_turn');
+        view.transcript.markTurnStarted(Date.now());
+        activeTurnId = event.turnId;
+        pendingPrompt = undefined;
+        if (event.promptId) resolveSteer(event.promptId, true);
+      }
+      if (event.type === 'prompt.aborted') resolveSteer(event.promptId);
+      if (event.type === 'prompt.completed') resolveSteer(event.promptId, event.reason === 'completed');
       if (event.type === 'turn.ended') {
+        activeTurnId = undefined;
+        const foreground = view.agents.all().filter(agent => !agent.background && ['running', 'suspended'].includes(agent.status));
         view.agents.finishForeground();
-        if (event.reason === 'completed') { void titles.completed(session.id); view.notifyCompletion(); }
+        for (const agent of foreground) programStatus.updateAgent(agent.agentId, agent.status);
+        if (event.reason === 'completed') {
+          void titles.completed(session.id); view.notifyCompletion();
+          if (event.continuation !== 'turn' && view.canShowPrediction()) {
+            predictionCandidate = { session, turnId: event.turnId, revision: view.inputRevision };
+            if (!busy) setImmediate(predict);
+          }
+        }
       }
       if (event.type === 'skill.activated') view.message(`Skill activated: ${event.skillName}`);
       else if (event.type === 'background.task.started' || event.type === 'background.task.terminated') view.message(`Background task: ${describeTask(event.info)}`);
@@ -120,6 +231,9 @@ export async function interactive(runtime: Runtime): Promise<void> {
         if (event.snapshot?.status === 'active') runningGoal = true;
         view.message(`Goal: ${describeGoal(event.snapshot)}`);
       }
+      if (event.type === 'compaction.completed') view.message('Context compaction completed.');
+      else if (event.type === 'compaction.cancelled') view.message('Context compaction cancelled.');
+      else if (event.type === 'compaction.blocked') view.notice('Context compaction is blocked.', 'Use /context to inspect usage, /model to change models, or /new to start fresh.');
       if (observingTurn) return;
       activity.handle(event);
       switch (event.type) {
@@ -128,9 +242,13 @@ export async function interactive(runtime: Runtime): Promise<void> {
         case 'thinking.delta': view.thinkingDelta(event.delta); break;
         case 'tool.call.delta': view.toolDelta(event); break;
         case 'tool.call.started': view.toolStarted(event); break;
-        case 'tool.progress': view.toolProgress(event.agentId, event.toolCallId, event.update.text ?? '', event.update.replace); break;
-        case 'tool.result': view.toolResult(event); break;
-        case 'turn.ended': view.finishTurn(event.agentId); if (!busy) view.setStatus('Idle'); break;
+        case 'tool.updated': {
+          const update = toolUpdates.read(event);
+          if (update) view.toolProgress(event.agentId, event.toolCallId, update.text, update.replace);
+          break;
+        }
+        case 'tool.result': toolUpdates.finish(event.agentId, event.toolCallId); view.toolResult(event); break;
+        case 'turn.ended': toolUpdates.clear(); view.completeTurn(event.reason, event.time ?? Date.now(), event.durationMs); if (!busy) view.setStatus('Idle'); break;
         case 'error': view.error(event); break;
       }
       if (event.type === 'shell.output' && event.commandId === shellId && event.update.text) view.shellDelta(event.update.text);
@@ -142,7 +260,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
       if (!stopping && runtime.session === session) view.error(error);
     }
   };
-  const skillCommands = new Map<string, string>();
+  const skillCommands = new Map<string, PromptSkillActivation>();
   const pluginCommands = new Map<string, { pluginId: string; name: string }>();
   let commandVersion = 0;
   const refreshCommands = async () => {
@@ -152,14 +270,9 @@ export async function interactive(runtime: Runtime): Promise<void> {
     const [skills, plugins] = await Promise.all([session.listSkills(), session.listPluginCommands()]);
     if (stopping || runtime.session !== session || version !== commandVersion) return;
     skillCommands.clear(); pluginCommands.clear();
-    const dynamic: { name: string; description?: string; skillName?: string }[] = [];
-    for (const skill of skills) {
-      if (skill.scopes && !skill.scopes.includes('tui')) continue;
-      if (skill.type && !['prompt', 'inline', 'flow'].includes(skill.type)) continue;
-      const name = skill.source === 'builtin' || skill.isSubSkill ? skill.name : `skill:${skill.name}`;
-      if (commands.some(command => command.name === name)) continue;
-      skillCommands.set(name, skill.name); dynamic.push({ name, description: skill.description, skillName: skill.name });
-    }
+    const available = availableSkillCommands(skills, new Set(commands.map(command => command.name.toLowerCase())));
+    const dynamic: { name: string; description?: string; skillName?: string }[] = available;
+    for (const skill of available) skillCommands.set(skill.name, skill.activation);
     for (const plugin of plugins) {
       const name = `${plugin.pluginId}:${plugin.name}`;
       if (commands.some(command => command.name === name) || skillCommands.has(name)) continue;
@@ -225,7 +338,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
       if (stopping || runtime.session !== session || version !== statusVersion) return;
       const model = status.model ? config.models?.[status.model] : undefined;
       view.setSessionStatus(status, basename(session.workDir), model?.displayName || model?.model || status.model || 'No model', attachments.length, session.id);
-      view.footer.setActivity(goal?.status ?? '', tasks.length);
+      view.footer.setActivity(goal?.status ?? '', tasks.filter(task => task.detached !== false).length);
       view.setTodos(todos);
       if (!busy && !view.dialogOpen) view.setStatus('Idle');
     } catch { /* The session may be closing. */ }
@@ -240,6 +353,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
   };
   const exit = () => {
     if (stopping) return; stopping = true;
+    view.prediction.cancel('shutdown');
     view.dismissDialog();
     btw.close();
     submissionAbort?.abort();
@@ -274,17 +388,32 @@ export async function interactive(runtime: Runtime): Promise<void> {
     } else lastIdleEscape = Date.now();
     return true;
   };
+  const steer = async (session: Session, text: string) => {
+    const id = randomUUID();
+    steering.set(id, view.pendingSteer(text));
+    try {
+      const result = await session.steer(text, { promptId: id });
+      if (stopping || runtime.session !== session) { resolveSteer(id); return; }
+      if (result.state === 'running') resolveSteer(id, true);
+      else if (result.state === 'blocked') { resolveSteer(id); throw new Error('The session blocked the follow-up.'); }
+      view.message(result.state === 'queued' ? 'Steering queued until the agent is available' : 'Steering sent');
+    } catch (error) {
+      resolveSteer(id);
+      if (!stopping && runtime.session === session) {
+        if (!view.editor.getText()) view.editor.setText(text);
+        view.error(error);
+      }
+    }
+  };
   view.onSteer = () => {
     const text = view.editor.getText();
     if (!busy || !runtime.session || !text.trim()) return;
-    if (shellId) { view.message('Steering is available during an agent turn.'); return; }
+    if (!observingTurn) { view.message('Steering is available during an agent turn.'); return; }
     if (attachments.length) { view.message('Steering does not support staged attachments. Send or clear them first.'); return; }
-    const session = runtime.session;
-    void session.steer(text).then(() => {
-      if (view.editor.getText() === text) view.editor.setText('');
-      view.message('Steering sent');
-    }).catch(error => view.message(`Steering failed: ${String(error)}`));
+    view.editor.setText('');
+    void steer(runtime.session, text);
   };
+  view.canSubmitOppositeFollowUp = () => busy && !!runtime.session;
   view.onRecallQueue = () => {
     const queue = queueFor();
     if (!busy || !queue.length) return false;
@@ -295,7 +424,46 @@ export async function interactive(runtime: Runtime): Promise<void> {
     void refreshStatus();
     return true;
   };
-  view.onTaskBrowser = () => { if (runtime.session) void submit('/tasks').catch(error => view.error(error)); };
+  let openingTasks = false;
+  const openTaskBrowser = async () => {
+    const session = runtime.session;
+    if (!session || openingTasks) return;
+    openingTasks = true;
+    try {
+      if (busy) {
+        const tasks = await session.listBackgroundTasks({ activeOnly: true });
+        if (stopping || runtime.session !== session) return;
+        const foreground = tasks.find(isDetachableTask);
+        if (foreground && busy) {
+          const detached = await session.detachBackgroundTask(foreground.taskId);
+          if (detached?.detached) {
+            setDetachHint(false);
+            view.message(`Moved to background: ${detached.description || detached.taskId}`);
+            return;
+          }
+        }
+      }
+      await submit('/tasks');
+    } finally { openingTasks = false; }
+  };
+  view.onTaskBrowser = () => { void openTaskBrowser().catch(error => { if (!stopping) view.error(error); }); };
+  let pollingTasks = false;
+  let hintVisible = false;
+  const setDetachHint = (visible: boolean) => {
+    if (visible === hintVisible) return;
+    hintVisible = visible;
+    view.setDetachHint(visible);
+  };
+  const detachHintTimer = setInterval(() => {
+    const session = runtime.session;
+    if (!busy || !session || stopping) { setDetachHint(false); return; }
+    if (pollingTasks || view.dialogOpen) return;
+    pollingTasks = true;
+    void session.listBackgroundTasks({ activeOnly: true }).then(tasks => {
+      if (!stopping && runtime.session === session) setDetachHint(busy && tasks.some(task => isDetachableTask(task) && Date.now() - task.startedAt >= 10_000));
+    }).catch(() => { if (!stopping) setDetachHint(false); }).finally(() => { pollingTasks = false; });
+  }, 1000);
+  detachHintTimer.unref();
   view.onManageAttachments = () => {
     if (!attachments.length) { view.setStatus('No attachments staged.'); return; }
     const staged = [...attachments];
@@ -310,8 +478,9 @@ export async function interactive(runtime: Runtime): Promise<void> {
       restoreActivity();
     }).catch(error => view.error(error));
   };
-  const submit = async (text: string, queued?: QueuedInput, queuedObjective?: string) => {
+  const submit = async (text: string, queued?: QueuedInput, queuedObjective?: string, oppositeFollowUp = false) => {
     if (stopping) return;
+    predictionCandidate = undefined; view.prediction.cancel(queued ? 'queue' : 'submit');
     const match = text.match(/^(\/\S+)(?=\s|$)/);
     if (match && commandAliases[match[1]!]) text = commandAliases[match[1]!]! + text.slice(match[1]!.length);
     if (text === '/quit' || text === '/exit') { exit(); return; }
@@ -389,6 +558,11 @@ export async function interactive(runtime: Runtime): Promise<void> {
       } catch (error) { view.message(`Goal error: ${error instanceof Error ? error.message : String(error)}`); }
       return;
     }
+    if (runtime.session && /^\/goal\s+edit(?:\s|$)/.test(text)) {
+      await command(runtime, view, text);
+      await refreshStatus();
+      return;
+    }
     if (text === '/goal' || text === '/goal status' || text === '/goal pause' || text === '/goal cancel') {
       try {
         if (!runtime.session) { view.message('No active conversation.'); return; }
@@ -436,14 +610,21 @@ export async function interactive(runtime: Runtime): Promise<void> {
       return;
     }
     if (busy) {
-      if (text.startsWith('/steer ') && shellId) view.message('Cannot steer a shell command; wait for it to finish or cancel it.');
-      else if (text.startsWith('/steer ') && runtime.session) { await runtime.session.steer(text.slice(7)); view.message('Steering sent'); }
-      else if (runtime.session && /^\/yolo(?:\s|$)/.test(text)) { await command(runtime, view, text); await refreshStatus(); }
-      else if (runtime.session && ['/help', '/status', '/context', '/usage', '/mcp', '/skills', '/todos', '/version'].includes(text)) await command(runtime, view, text);
-      else {
+      const session = runtime.session;
+      const name = text.split(/\s+/)[0]!;
+      const followUp = oppositeFollowUp ? (followUpBehavior === 'queue' ? 'steer' : 'queue') : followUpBehavior;
+      if (text.startsWith('/steer ') && session) {
+        if (!observingTurn) view.message('Steering is available during an agent turn.');
+        else await steer(session, text.slice(7));
+      } else if (session && (busyCommands.has(name) || busyQueries.has(text))) {
+        try { await command(runtime, view, text, activeTurnId); await refreshStatus(); }
+        finally { restoreActivity(); }
+      } else if (session && observingTurn && followUp === 'steer' && !attachments.length &&
+        !text.startsWith('/') && !text.startsWith('!') && swarmTask(text) === undefined && !inlineSkillActivations(text, skillCommands).length) {
+        await steer(session, text);
+      } else {
         const queue = queueFor();
-        const name = text.split(/\s+/)[0]!.slice(1);
-        const takesMedia = swarmTask(text) !== undefined || !text.startsWith('/') && !text.startsWith('!') || text.startsWith('/goal ') || skillCommands.has(name) || pluginCommands.has(name);
+        const takesMedia = swarmTask(text) !== undefined || !text.startsWith('/') && !text.startsWith('!') || text.startsWith('/goal ') || skillCommands.has(name.slice(1)) || pluginCommands.has(name.slice(1));
         const staged = takesMedia ? attachments.splice(0) : [];
         queue.push({ text, attachments: staged }); view.message(`Queued (${queue.length}): ${text}`); await refreshStatus();
       }
@@ -459,7 +640,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
     try {
       let dispatch: Parameters<Runtime['run']>[4];
       let prompt = text;
-      let skill: string | undefined;
+      let skill: PromptSkillActivation | undefined;
       let plugin: { pluginId: string; name: string } | undefined;
       let commandArgs = '';
       let goalAction: (() => Promise<unknown>) | undefined;
@@ -524,8 +705,8 @@ export async function interactive(runtime: Runtime): Promise<void> {
         if (followGoal) view.message(`Goal started: ${prompt}`);
         const inline = inlineSkillActivations(text, skillCommands);
         if (skill) {
-          const activation = { name: skill, args: commandArgs || undefined };
-          dispatch = (current, promptId, signal) => current.promptWithSkills(input ?? prompt, [activation, ...inline.filter(item => item.name !== skill)], { promptId, signal });
+          const activation = { ...skill, args: commandArgs || undefined };
+          dispatch = (current, promptId, signal) => current.promptWithSkills(input ?? prompt, [activation, ...inline.filter(item => item.name !== activation.name || item.path !== activation.path)], { promptId, signal });
         } else if (plugin) {
           const { pluginId, name } = plugin;
           const args = input ? input.filter(part => part.type === 'text').map(part => part.text).join('\n\n') : commandArgs;
@@ -557,8 +738,13 @@ export async function interactive(runtime: Runtime): Promise<void> {
               if (event.name === 'TodoList') todoCalls.add(event.toolCallId);
               if (!todoCalls.has(event.toolCallId)) view.toolDelta(event);
               break;
-            case 'tool.progress': view.toolProgress(event.agentId, event.toolCallId, event.update.text ?? '', event.update.replace); break;
+            case 'tool.updated': {
+              const update = toolUpdates.read(event);
+              if (update) view.toolProgress(event.agentId, event.toolCallId, update.text, update.replace);
+              break;
+            }
             case 'tool.result': {
+              toolUpdates.finish(event.agentId, event.toolCallId);
               const todoCall = event.agentId === 'main' && todoCalls.delete(event.toolCallId);
               const todos = todoCall && !event.isError ? todoListFromResult(event.output) : undefined;
               if (todos !== undefined) { view.setTodos(todos); view.showTodos(todos); }
@@ -575,7 +761,8 @@ export async function interactive(runtime: Runtime): Promise<void> {
               else view.notice(`Agent ${event.agentId}: ${event.message}`, '', 'error');
               break;
             case 'turn.ended':
-              view.finishTurn(event.agentId);
+              toolUpdates.clear();
+              view.completeTurn(event.reason, event.time ?? Date.now(), event.durationMs);
               if (event.agentId === 'main' && event.reason === 'failed' && event.error && !reportedError) { view.error(event.error); reportedError = true; }
               break;
 
@@ -583,50 +770,12 @@ export async function interactive(runtime: Runtime): Promise<void> {
               if (event.snapshot?.status === 'active') { followGoal = true; runningGoal = true; }
               break;
             case 'agent.status.updated': if (event.agentId === 'main') void refreshStatus(); break;
-            case 'compaction.completed': view.message('Context compaction completed.'); break;
-            case 'compaction.cancelled': view.message('Context compaction cancelled.'); break;
-            case 'compaction.blocked': view.notice('Context compaction is blocked.', 'Use /context to inspect usage, /model to change models, or /new to start fresh.'); break;
             case 'turn.step.completed':
               if (event.agentId === 'main' && event.providerFinishReason === 'filtered') view.notice('The provider filtered the response.', 'Revise the prompt or choose another model with /model.');
               else if (event.agentId === 'main' && event.finishReason === 'max_tokens') view.notice('The model reached its output limit.', 'The response or tool call may be incomplete. Ask the assistant to continue or check the model output limit.');
               break;
           }
-        }, async request => {
-          try {
-            if (request.display.kind === 'plan_review') {
-              const options = request.display.options && request.display.options.length >= 2 ? request.display.options : [{ label: 'Approve', description: 'Approve this plan' }];
-              const choice = await view.choose(`Review plan\n${describeToolInput(request.display)}`, [
-                ...options.map((option, i) => ({ value: `approve:${i}`, label: option.label, description: option.description })),
-                { value: 'reject', label: 'Reject' }, { value: 'revise', label: 'Request revision' },
-              ]);
-              if (!choice) return { decision: 'cancelled' };
-              if (choice === 'revise') {
-                const feedback = await view.ask('What should change?', 'Enter feedback · Esc cancel');
-                return feedback.trim() ? { decision: 'rejected', selectedLabel: 'Revise', feedback } : { decision: 'cancelled' };
-              }
-              if (choice === 'reject') return { decision: 'rejected', selectedLabel: 'Reject' };
-              return { decision: 'approved', selectedLabel: options[Number(choice.slice(8))]?.label };
-            }
-            const answer = await view.approve(request);
-            const normalized = answer.trim().toLowerCase();
-            if (normalized === '/yolo' || normalized === '/yolo on') {
-              await runtime.session!.setPermission('yolo');
-              view.message('YOLO enabled · routine actions are approved automatically. Use /yolo off to return to manual approval.');
-              return { decision: 'approved' };
-            }
-            if (normalized === 'always') return { decision: 'approved', scope: 'session' };
-            if (normalized === 'feedback') {
-              const feedback = (await view.ask('Why should this action change?', 'Enter rejection feedback · Esc cancel')).trim();
-              return feedback ? { decision: 'rejected', feedback } : { decision: 'cancelled' };
-            }
-            if (normalized.startsWith('no:')) return { decision: 'rejected', feedback: answer.trim().slice(3).trim() || undefined };
-            return { decision: normalized === 'yes' ? 'approved' : 'rejected' };
-          } finally { activity.waiting(); }
-        }, async request => {
-          try {
-            return await view.answerQuestions(request);
-          } finally { activity.waiting(); }
-        }, dispatch, followGoal, true, false, controller.signal); } catch (error) {
+        }, approve, question, dispatch, followGoal, true, false, controller.signal); } catch (error) {
           if (followGoal) await session.pauseGoal().catch(() => {});
           throw error;
         } finally { observingTurn = false; runningGoal = false; pendingPrompt = undefined; }
@@ -672,6 +821,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
       }
     }
     busy = false;
+    setDetachHint(false);
     if (stopping) return;
     if (objective) {
       view.message(`Starting upcoming goal: ${objective}`);
@@ -682,9 +832,14 @@ export async function interactive(runtime: Runtime): Promise<void> {
     const next = runtime.session ? queue.shift() : undefined;
     view.setQueue(queue);
     if (next) submitInput(next.text, next);
-    else if (!view.dialogOpen) view.setStatus(runtime.session ? 'Idle' : 'Use /setup to connect a model · /help for commands');
+    else if (!view.dialogOpen) {
+      view.setStatus(runtime.session ? 'Idle' : 'Use /setup to connect a model · /help for commands');
+      predict();
+    }
   }
-  view.onSubmit = submitInput;
+  view.onSubmit = (text, oppositeFollowUp) => {
+    void submit(text, undefined, undefined, oppositeFollowUp).catch(error => { if (!stopping) view.error(error); });
+  };
   process.on('SIGTERM', exit); process.on('SIGINT', exit);
   view.start();
   try {
@@ -712,6 +867,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
   } finally {
     stopping = true;
     if (agentRender) clearTimeout(agentRender);
+    clearInterval(detachHintTimer);
     unsubscribe?.();
     if (observedSession && !observedSession.isClosed) observedSession.setStaleReloadHandler(undefined);
     view.stop();

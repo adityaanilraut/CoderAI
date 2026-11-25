@@ -8,7 +8,7 @@ import { fixture, cli, testRuntime } from './fixture.mjs';
 const terminal = (f, actions, args = [], size = {}) => new Promise((done, reject) => {
   const child = spawn('python3', [resolve('test/terminal.py')], { stdio: ['pipe', 'pipe', 'pipe'] });
   let out = ''; let err = ''; child.stdout.on('data', c => out += c); child.stderr.on('data', c => err += c);
-  child.stdin.end(JSON.stringify({ cwd: f.cwd, ...(process.env.CODERAI_TEST_BINARY ? { executable: resolve(process.env.CODERAI_TEST_BINARY) } : { node: testRuntime, cli }), env: { ...f.env, TERM: 'xterm-256color' }, actions, args, ...size }));
+  child.stdin.end(JSON.stringify({ cwd: f.cwd, ...(process.env.CODERAI_TEST_BINARY ? { executable: resolve(process.env.CODERAI_TEST_BINARY) } : { node: testRuntime, cli }), env: { ...f.env, TERM: size.term ?? 'xterm-256color' }, actions, args, ...size }));
   child.on('error', reject); child.on('close', code => code === 0 ? done(JSON.parse(out)) : reject(new Error(err + out)));
 });
 
@@ -526,6 +526,7 @@ test('real PTY: multi-select keeps choices visible and submits both answers', { 
 
 test('real PTY: copies the latest assistant text using OSC 52', { timeout: 30000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
+  f.env.KIMI_CODE_CLIPBOARD_OSC52 = '1';
   const result = await terminal(f, [
     { wait: 'Trust ', send: 'yes\r' },
     { wait: 'Idle', send: 'hello\r' },
@@ -536,6 +537,198 @@ test('real PTY: copies the latest assistant text using OSC 52', { timeout: 30000
   assert.ok(Buffer.from(result.raw, 'base64').includes(Buffer.from(`\x1b]52;c;${encoded}\x07`)));
   assert.equal(result.code, 0, result.output);
   assert.ok(result.terminalRestored);
+});
+
+test('real PTY: Phase 3 fullscreen previews transcript settings and expands streaming thinking', { timeout: 25000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\nauto_session_title = false\n');
+  f.env.KIMI_CODE_TUI_ANIMATION_FPS = '20';
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
+    { wait: 'Idle', send: '/settings\r' },
+    { wait: 'Settings', send: 'tool call density\r' },
+    { wait: 'Read 2 files', send: '\x1b[B\x1b[B' },
+    { wait: 'Used Read (src/main.ts)', send: '\r' },
+    { wait: 'TUI preferences saved', send: 'SCENARIO phase3-thinking\r' },
+    { wait: 'Thinking · 1s', send: '\x0f' },
+    { wait: 'Early thinking fixture line.' },
+    { wait: 'Completed in', send: '/quit\r' },
+  ]);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+  assert.match(result.output, /Completed in [2-9]\d*s · \d{2}:\d{2}:\d{2}/);
+  assert.match(await readFile(join(f.home, 'tui.toml'), 'utf8'), /tool_call_density = "ungrouped"/);
+});
+
+test('real PTY: Phase 3 selection copies in overlays and transcript with a focus-regain click guard', { timeout: 25000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\ncopy_on_select = false\n');
+  f.env.SSH_TTY = '/dev/fixture-ssh';
+  f.env.KIMI_CODE_CLIPBOARD_OSC52 = '1';
+  const osc52 = text => `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`;
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: '\x1b[O' },
+    { select: 'Trust and continue', focusFirst: true },
+    { select: 'WORKSPACE TRUST', send: '\x03' },
+    { waitRaw: osc52('WORKSPACE TRUST'), send: 'yes\r' },
+    { wait: 'Idle', send: 'SCENARIO deny\r' },
+    { wait: 'Approve Write?', select: 'Approve Write?', send: '\x1b[99;9u' },
+    { waitRaw: osc52('Approve Write?'), send: 'no\r' },
+    { wait: 'The requested action was denied.', select: 'requested action', send: '\x03' },
+    { waitRaw: osc52('requested action'), send: '/settings\r' },
+    { wait: 'Settings', send: 'copy on select\r' },
+    { wait: 'TUI preferences saved', select: 'requested action' },
+    { waitRaw: osc52('requested action'), send: '/quit\r' },
+  ]);
+  const raw = Buffer.from(result.raw, 'base64').toString();
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+  assert.equal(raw.split(osc52('WORKSPACE TRUST')).length - 1, 1);
+  assert.equal(raw.split(osc52('Approve Write?')).length - 1, 1);
+  assert.equal(raw.split(osc52('requested action')).length - 1, 2);
+  assert.match(raw, /\x1b\[2m/);
+  assert.doesNotMatch(raw, /\x1b\[7mTrust and continue/);
+});
+
+test('real PTY: Phase 3 uses regular mode for unsupported terminals', { timeout: 25000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\n');
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
+    { wait: 'Idle', send: '/quit\r' },
+  ], [], { term: 'dumb' });
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /Fullscreen unavailable in TERM=dumb/);
+  assert.doesNotMatch(Buffer.from(result.raw, 'base64').toString(), /\x1b\[\?1049h/);
+});
+
+test('real PTY: Phase 3 remote clipboard copies to a tmux buffer without requesting OSC 52', { timeout: 25000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const bin = join(f.root, 'bin'); await mkdir(bin);
+  const buffer = join(f.root, 'tmux-buffer');
+  await writeFile(join(bin, 'tmux'), '#!/bin/sh\n[ "$1" = load-buffer ] && [ "$2" = - ] && cat > "$FIXTURE_TMUX_BUFFER"\n', { mode: 0o755 });
+  Object.assign(f.env, { PATH: `${bin}:${f.env.PATH}`, SSH_TTY: '/dev/fixture', TMUX: '/tmp/fixture-tmux,1,0', FIXTURE_TMUX_BUFFER: buffer });
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
+    { wait: 'Idle', send: 'hello\r' },
+    { wait: 'Hello from the deterministic provider.', send: '/copy\r' },
+    { wait: 'copied to tmux buffer', send: '/quit\r' },
+  ]);
+  assert.equal(result.code, 0, result.output);
+  assert.equal(await readFile(buffer, 'utf8'), 'Hello from the deterministic provider.');
+  assert.doesNotMatch(Buffer.from(result.raw, 'base64').toString(), /\x1b\]52;/);
+});
+
+test('real PTY: Phase 3 reports root and child OSC 7501 lifecycles through tmux', { timeout: 30000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  f.env.PI_PROGRAM_STATUS = '1';
+  f.env.TMUX = '/tmp/fixture-tmux,1,0';
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
+    { wait: 'Idle', send: 'SCENARIO phase3-spawn\r' },
+    { wait: 'Approve Write?', send: 'no\r' },
+    { wait: 'Parent fixture finished.', send: 'SCENARIO phase3-question\r' },
+    { wait: 'Choose a color?', send: '\r' },
+    { wait: 'Question answered.', send: '/quit\r' },
+  ]);
+  const raw = Buffer.from(result.raw, 'base64').toString();
+  const frames = [...raw.matchAll(/\x1bPtmux;\x1b\x1b\]7501;([^\x1b]+)\x1b\x1b\\\x1b\\/g)].map(match => match[1]);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+  const id = frames.find(frame => frame.includes('kind=permission') && frame.includes(':id=agent/'))?.match(/:id=([^:]+)/)?.[1];
+  assert.ok(id, frames.join('\n'));
+  for (const state of ['working', 'blocked', 'done', 'clear']) assert.ok(frames.some(frame => frame.startsWith(`state=${state}:`) && frame.includes(`:id=${id}`)), frames.join('\n'));
+  assert.ok(frames.some(frame => frame.includes('kind=question') && !frame.includes(':id=')));
+  assert.equal(frames.at(-1), 'state=clear');
+});
+
+test('real PTY: Phase 3 accepts next-prompt ghost text with Tab and Right Arrow', { timeout: 25000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\nauto_session_title = false\n');
+  await writeFile(join(f.home, 'config.toml'), '[experimental]\nprompt_prediction = true\n');
+  const ghost = 'run the fixture checks';
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
+    { wait: 'Idle', send: 'SCENARIO phase3-predict\r' },
+    { wait: ghost, send: '\t\r' },
+    { wait: 'Completed in' },
+    { wait: ghost, send: '\x1b[C\r' },
+    { wait: 'Completed in', send: '/quit\r' },
+  ]);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+  const normal = f.requests.filter(request => !JSON.stringify(request).includes('[SUGGESTION MODE'));
+  assert.equal(normal.length, 3);
+  assert.ok(normal.slice(1).every(request => JSON.stringify(request.messages.findLast(message => message.role === 'user')).includes(ghost)));
+});
+
+test('real PTY: Phase 3 navigation aborts in-flight next-prompt prediction', { timeout: 25000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\nauto_session_title = false\n');
+  await writeFile(join(f.home, 'config.toml'), '[experimental]\nprompt_prediction = true\n');
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
+    { wait: 'Idle', send: 'SCENARIO phase3-predict-slow\r' },
+    { wait: 'Completed in', pause: 0.7 },
+    { send: '\x1b[5~', pause: 0.2 },
+    { send: '/quit\r' },
+  ]);
+  assert.equal(result.code, 0, result.output);
+  assert.equal(f.predictionAborts.length, 1);
+  assert.doesNotMatch(result.output, /run the fixture checks/);
+});
+
+test('real PTY: Phase 3 completion labels duplicate skills and activates the selected source', { timeout: 25000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  for (const [root, marker] of [[f.home, 'USER_VARIANT_ONLY'], [join(f.cwd, '.coderai'), 'PROJECT_VARIANT_ONLY']]) {
+    const path = join(root, 'skills', 'fixture-duplicate');
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, 'SKILL.md'), `---\nname: fixture-duplicate\ndescription: Duplicate fixture skill\n---\n\n${marker}\n`);
+  }
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
+    { wait: 'Idle', send: '/skill:fixture-duplicate@us' },
+    { wait: 'User · Duplicate fixture skill', send: '\tverify\r' },
+    { wait: 'Hello from the deterministic provider.', send: '/quit\r' },
+  ]);
+  assert.equal(result.code, 0, result.output);
+  const prompt = JSON.stringify(f.requests[0].messages.filter(message => message.role === 'user'));
+  assert.match(prompt, /USER_VARIANT_ONLY/);
+  assert.doesNotMatch(prompt, /PROJECT_VARIANT_ONLY/);
+});
+
+test('real PTY: Phase 3 file mentions honor hidden and gitignored completion preferences', { timeout: 25000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  execFileSync('git', ['init', '-q'], { cwd: f.cwd });
+  await Promise.all([
+    writeFile(join(f.cwd, '.gitignore'), 'ignored-phase3-match.txt\n'),
+    writeFile(join(f.cwd, '.hidden-phase3-match.txt'), ''),
+    writeFile(join(f.cwd, 'ignored-phase3-match.txt'), ''),
+  ]);
+  const result = await terminal(f, [
+    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
+    { wait: 'Idle', send: '@hidden-phase3' },
+    { send: '\t', absent: '.hidden-phase3-match.txt' },
+    { send: '\x03' },
+    { wait: 'Draft cleared.', send: '@ignored-phase3' },
+    { send: '\t', absent: 'ignored-phase3-match.txt' },
+    { send: '\x03' },
+    { wait: 'Draft cleared.', send: '/settings\r' },
+    { wait: 'Settings', send: 'hidden file suggestions' },
+    { wait: 'Hidden file suggestions: off', send: '\r' },
+    { wait: 'TUI preferences saved', send: '@hidden-phase3' },
+    { send: '\t' },
+    { wait: '.hidden-phase3-match.txt', send: '\x03' },
+    { wait: 'Draft cleared.', send: '/settings\r' },
+    { wait: 'Settings', send: 'gitignored file suggestions' },
+    { wait: 'Gitignored file suggestions: off', send: '\r' },
+    { wait: 'TUI preferences saved', send: '@ignored-phase3' },
+    { send: '\t' },
+    { wait: 'ignored-phase3-match.txt', send: '\x03' },
+    { wait: 'Draft cleared.', send: '/quit\r' },
+  ]);
+  assert.equal(result.code, 0, result.output);
+  assert.equal(f.requests.length, 0);
 });
 
 test('real PTY: saves the selected theme', { timeout: 30000 }, async t => {
@@ -1149,15 +1342,15 @@ test('real PTY: experiments toggle and reload the session through either alias',
   const result = await terminal(f, [
     { wait: 'Trust ', send: 'yes\r' },
     { wait: 'Idle', send: '/experimental\r' },
-    { wait: 'Experimental features', send: 'tool_select' },
-    { wait: 'Search: tool_select', send: ' \r' },
+    { wait: 'Experimental features', send: 'prompt_prediction' },
+    { wait: 'Search: prompt_prediction', send: ' \r' },
     { wait: 'Experimental features saved.', send: 'hello after experiment reload\r' },
     { wait: 'Hello from the deterministic provider.', send: '/experiments\r' },
     { wait: 'Experimental features', send: '\x1b' },
     { wait: 'Idle', send: '/quit\r' },
   ]);
   assert.equal(result.code, 0, result.output); assert.ok(result.terminalRestored);
-  assert.match(await readFile(join(f.home, 'config.toml'), 'utf8'), /tool-select = true/);
+  assert.match(await readFile(join(f.home, 'config.toml'), 'utf8'), /prompt_prediction = true/);
 });
 
 test('real PTY: persistent approval defaults apply to new sessions and one-shot Swarm cancellation restores the command', { timeout: 35000 }, async t => {
@@ -1192,4 +1385,139 @@ test('real PTY: interactive host capabilities deliver NotifyUser updates when th
   assert.match(result.output, /Updates · Test progress/);
   assert.match(result.output, /The interactive update reached the user/);
   assert.doesNotMatch(result.output, /Used Result|Tool completed: Result/);
+});
+
+test('real PTY: Ctrl+B hints and detaches foreground Bash', { timeout: 35000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const result = await terminal(f, [
+    { wait: 'Idle', send: 'SCENARIO phase2-foreground\r' },
+    { wait: 'phase2-foreground-live' },
+    { wait: 'Ctrl+B to move foreground work to the background', send: '\u0002' },
+    { wait: 'Moved to background: Phase 2 foreground shell' },
+    { wait: 'Foreground Bash returned to its parent.', send: '/tasks\r' },
+    { wait: 'Choose a background task:', send: '\r' },
+    { wait: 'Task action:', send: '\u001b[B\r' },
+    { wait: 'Stop requested', send: '/quit\r' },
+  ], ['--trust', '--yolo']);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+});
+
+test('real PTY: task browser shows foreground agents with background tasks and detaches a selected agent', { timeout: 35000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const result = await terminal(f, [
+    { wait: 'Idle', send: 'SCENARIO background\r' },
+    { wait: 'Started background task.', send: 'SCENARIO phase2-agent\r' },
+    { wait: 'Phase 2 foreground agent', send: '/tasks\r' },
+    { wait: 'Choose task activity:' },
+    { wait: 'test background cleanup' },
+    { wait: 'Foreground · running', send: '\r' },
+    { wait: 'Inspect live activity' },
+    { wait: 'Move to background', send: '\u001b[B\u001b[B\r' },
+    { wait: 'Moved to background:' },
+    { wait: 'Foreground agent returned to its parent.', send: '/quit\r' },
+  ], ['--trust', '--yolo']);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+});
+
+test('real PTY: approvals persist project and user rules and reuse them in new sessions', { timeout: 40000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const result = await terminal(f, [
+    { wait: 'Idle', send: 'SCENARIO phase2-scope-project\r' },
+    { wait: 'Always (this project)', send: '6\r' },
+    { wait: 'Approval fixture finished.', send: '/new\r' },
+    { wait: 'New session', send: 'SCENARIO phase2-scope-project\r' },
+    { wait: 'Approval fixture finished.', send: '/new\r' },
+    { wait: 'New session', send: 'SCENARIO phase2-scope-user\r' },
+    { wait: 'Always (user)', send: 'always user\r' },
+    { wait: 'Approval fixture finished.', send: '/new\r' },
+    { wait: 'New session', send: 'SCENARIO phase2-scope-user\r' },
+    { wait: 'Approval fixture finished.', send: '/quit\r' },
+  ], ['--trust']);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+  const { stat } = await import('node:fs/promises');
+  const project = join(f.cwd, '.coderai', 'local.toml'), user = join(f.home, 'config.toml');
+  const { parse } = await import('smol-toml');
+  const cwd = await realpath(f.cwd);
+  assert.deepEqual(parse(await readFile(project, 'utf8')).permission.rules, [
+    { decision: 'allow', scope: 'project', pattern: `Write(${join(cwd, 'phase2-project.txt')})` },
+  ]);
+  assert.deepEqual(parse(await readFile(user, 'utf8')).permission.rules, [
+    { decision: 'allow', scope: 'user', pattern: `Write(${join(cwd, 'phase2-user.txt')})` },
+  ]);
+  assert.equal((await stat(join(f.cwd, '.coderai'))).mode & 0o777, 0o700);
+  assert.equal((await stat(project)).mode & 0o777, 0o600);
+  assert.equal((await stat(user)).mode & 0o777, 0o600);
+});
+
+test('real PTY: /settings switches busy Enter to steer and Ctrl+Q can still queue', { timeout: 35000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const result = await terminal(f, [
+    { wait: 'Idle', send: '/settings\r' },
+    { wait: 'Settings', send: 'follow-up behavior\r' },
+    { wait: 'Wait for the current turn to finish', send: '\u001b[B\r' },
+    { wait: 'TUI preferences saved and reloaded.', send: 'SCENARIO wait\r' },
+    { wait: 'Working', send: 'opposite queued\u0011' },
+    { wait: 'Queued (1): opposite queued', send: 'recovered via Enter\r' },
+    { wait: 'Steering sent' },
+    { wait: 'Hello from the deterministic provider.' },
+    { wait: '❯ opposite queued' },
+    { wait: 'Hello from the deterministic provider.', send: '/quit\r' },
+  ], ['--trust']);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+  assert.match(await readFile(join(f.home, 'tui.toml'), 'utf8'), /follow_up_behavior = "steer"/);
+  assert.ok(f.requests.some(request => JSON.stringify(request.messages).includes('recovered via Enter')));
+  assert.ok(f.requests.some(request => JSON.stringify(request.messages).includes('opposite queued')));
+});
+
+test('real PTY: Mod+Enter steers when the follow-up default is queue', { timeout: 30000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const result = await terminal(f, [
+    { wait: 'Idle', send: 'SCENARIO wait\r' },
+    { wait: 'Working', send: 'recovered via Mod Enter\u001b[13;5u' },
+    { wait: 'Steering sent' },
+    { wait: 'Hello from the deterministic provider.', send: '/quit\r' },
+  ], ['--trust']);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+  assert.ok(f.requests.some(request => JSON.stringify(request.messages).includes('recovered via Mod Enter')));
+});
+
+test('real PTY: busy model, effort, fork picker and goal edit apply while compaction queues', { timeout: 40000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  await writeFile(join(f.home, 'config.toml'), `
+[providers.local]
+type = "openai"
+base_url = "${f.env.CODERAI_MODEL_BASE_URL}"
+api_key = "test"
+[models.next]
+provider = "local"
+model = "fixture-next"
+max_context_size = 131072
+capabilities = ["thinking"]
+`);
+  const result = await terminal(f, [
+    { wait: 'Idle', send: 'seed fork history\r' },
+    { wait: 'Hello from the deterministic provider.', send: '/goal SCENARIO phase2-busy-goal\r' },
+    { wait: 'Status: active', send: '/model next\r' },
+    { wait: 'Model: next', send: '/effort low\r' },
+    { wait: 'Thinking effort: low', send: '/goal edit Revised objective in place\r' },
+    { wait: 'Goal objective updated: Revised objective in place', send: '/fork\r' },
+    { wait: 'Turn 0 · seed fork history', send: '\u001b[B\r' },
+    { wait: 'Forked session', send: '/compact keep the seed\r' },
+    { wait: 'Queued (1): /compact keep the seed', send: '/goal pause\r' },
+    { wait: 'Compaction requested' },
+    { wait: 'Context compaction completed.', send: '/quit\r' },
+  ], ['--trust']);
+  assert.equal(result.code, 0, result.output);
+  assert.ok(result.terminalRestored);
+  assert.ok(f.requests.some(request => request.model === 'fixture-next'), 'compaction uses the newly selected model');
+  const list = await f.run(['sessions', 'list', '--json']);
+  assert.equal(list.code, 0, list.stderr);
+  const sessions = JSON.parse(list.stdout);
+  assert.equal(sessions.length, 2);
+  assert.ok(sessions.some(session => session.lastPrompt === 'seed fork history'));
 });

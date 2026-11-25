@@ -1,26 +1,37 @@
 import { createHash } from 'node:crypto';
-import { dirname, isAbsolute, relative, resolve } from 'pathe';
-import { ErrorCodes, Error2 } from '#/errors';
+import { dirname, isAbsolute, resolve } from 'pathe';
 
 import { Service } from '#/_base/di/service';
 import { unwrapErrorCause } from '#/_base/errors/errors';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { IAgentRuntimeService } from '#/agent/runtimeBinding/agentRuntime';
+import { ErrorCodes, Error2 } from '#/errors';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { runLegacyBeforeExecute } from '#/agent/toolExecutor/legacyHooks';
 import type { WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
 import { TurnStarted } from '#/agent/loop/turnEvents';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import { IEventBus } from '#/app/event/eventBus';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import {
+  hostWorkspacePathSemantics,
+  resolveWorkspacePath,
+  type WorkspacePathSemantics,
+} from '#/session/workspaceContext/workspacePaths';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
+import type { Environment, EnvironmentLease } from '#/environment/environment';
+import { EnvironmentError } from '#/environment/environmentRegistry';
 
 import {
   IAgentFileHistoryService,
@@ -57,26 +68,28 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
     @IEventBus eventBus: IEventBus,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
-    @IAgentRuntimeService private readonly runtime: IAgentRuntimeService,
+    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @IBlobStore private readonly blobs: IBlobStore,
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ISessionContext private readonly sessionCtx: ISessionContext,
+    @ISessionWorkdir private readonly workdir: ISessionWorkdir,
     @IAtomicDocumentStore private readonly docs: IAtomicDocumentStore,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
+    @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
   ) {
     super();
     this.agentState.contributeState(fileHistoryKey);
     if (this.agentCtx.agentId !== MAIN_AGENT_ID) {
-      this._register(
-        toolExecutor.onWillExecuteTool((event) => this.onSubagentWillExecuteTool(event)),
-      );
+      this._register(toolExecutor.registerHook({
+        beforeExecute: (context) => runLegacyBeforeExecute(context, (event) => this.onSubagentWillExecuteTool(event)),
+      }));
       return;
     }
 
-    this._register(
-      toolExecutor.onWillExecuteTool((event) => this.onWillExecuteTool(event)),
-    );
+    this._register(toolExecutor.registerHook({
+      beforeExecute: (context) => runLegacyBeforeExecute(context, (event) => this.onWillExecuteTool(event)),
+    }));
     this._register(
       eventBus.subscribe(TurnStarted, (event) => {
         if (event.agentId !== this.agentCtx.agentId) return;
@@ -108,84 +121,121 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
   }
 
   prepareRestoreTurnFiles(turnId: number): Promise<{
-    paths: readonly string[]; apply(): Promise<void>; rollback(): Promise<void>;
+    paths: readonly string[];
+    apply(): Promise<void>;
+    rollback(): Promise<void>;
   }> {
     return this.enqueueValue(async () => {
-      const fail = (message: string): never => {
+      function fail(message: string): never {
         throw new Error2(ErrorCodes.REQUEST_INVALID, `Cannot revert files: ${message}`);
-      };
+      }
       if (!Number.isSafeInteger(turnId) || turnId < 0) fail('invalid turn ID.');
       if (this.activeTurnId !== undefined) fail('a turn is still active.');
       const checkpoints = this.history().checkpoints;
-      const starts = checkpoints.filter(c => checkpointPhaseOf(c) === 'start').toSorted((a, b) => a.turnId - b.turnId);
+      const starts = checkpoints
+        .filter((c) => checkpointPhaseOf(c) === 'start')
+        .toSorted((a, b) => a.turnId - b.turnId);
       // Retention deliberately keeps only five changed turns. Never pretend an
       // evicted suffix is an empty diff, or interpret a lost blob as a deletion.
-      if (starts.length >= 5 && turnId < starts[0]!.turnId) fail('snapshots for that turn have expired. Withdraw prompts only instead.');
+      if (starts.length >= 5 && turnId < starts[0]!.turnId) {
+        fail('snapshots for that turn have expired. Withdraw prompts only instead.');
+      }
       const targets = new Map<string, FileBackupEntry>();
-      for (const start of starts.filter(c => c.turnId >= turnId)) {
-        const end = checkpoints.find(c => c.turnId === start.turnId && checkpointPhaseOf(c) === 'end');
+      for (const start of starts.filter((c) => c.turnId >= turnId)) {
+        const end = checkpoints.find(
+          (c) => c.turnId === start.turnId && checkpointPhaseOf(c) === 'end',
+        );
         if (!end) fail(`turn ${start.turnId} has no completed checkpoint.`);
-        for (const path of Object.keys(end!.entries)) {
+        for (const path of Object.keys(end.entries)) {
           if (targets.has(path)) continue;
           const entry = start.entries[path];
           if (!entry || entry.oversize) fail(`no restorable pre-turn snapshot for ${path}.`);
-          targets.set(path, entry!);
+          targets.set(path, entry);
         }
       }
-      const lease = this.runtime.acquire(['fs']);
+      const lease = this.environment.acquire(['fs']);
       try {
-        const fs = lease.runtime.fs;
+        const fs = lease.environment.fs;
         if (!fs) fail('filesystem is unavailable.');
         const files: { path: string; before?: Uint8Array; current?: Uint8Array }[] = [];
         for (const [pathKey, entry] of targets) {
           const path = isAbsolute(pathKey) ? pathKey : resolve(this.workspaceCtx.workDir, pathKey);
-          const before = entry.key === null ? undefined : await this.blobs.get(this.agentCtx.scope(), entry.key);
+          const before =
+            entry.key === null ? undefined : await this.blobs.get(this.agentCtx.scope(), entry.key);
           if (entry.key !== null && before === undefined) fail(`backup is missing for ${pathKey}.`);
           let current: Uint8Array | undefined;
           try {
-            const info = await fs!.lstat(path);
-            if (!info.isFile || info.isSymbolicLink) fail(`${pathKey} is no longer a regular file.`);
-            current = await fs!.readBytes(path);
+            const info = await fs.lstat(path);
+            if (!info.isFile || info.isSymbolicLink) {
+              fail(`${pathKey} is no longer a regular file.`);
+            }
+            current = await fs.readBytes(path);
           } catch (error) {
-            if ((unwrapErrorCause(error) as { code?: string } | null)?.code !== 'ENOENT') throw error;
+            if (!isHostFsNotFound(error) && (unwrapErrorCause(error) as { code?: string } | null)?.code !== 'ENOENT') {
+              throw error;
+            }
           }
           // A symlinked parent could redirect a previously safe path. Refuse it.
           let parent = dirname(path);
           while (parent !== this.workspaceCtx.workDir && parent !== dirname(parent)) {
-            try { if ((await fs!.lstat(parent)).isSymbolicLink) fail(`${pathKey} has a symbolic-link parent.`); }
-            catch (error) { if ((unwrapErrorCause(error) as { code?: string } | null)?.code !== 'ENOENT') throw error; }
+            try {
+              if ((await fs.lstat(parent)).isSymbolicLink) {
+                fail(`${pathKey} has a symbolic-link parent.`);
+              }
+            } catch (error) {
+              if (!isHostFsNotFound(error) && (unwrapErrorCause(error) as { code?: string } | null)?.code !== 'ENOENT') {
+                throw error;
+              }
+            }
             parent = dirname(parent);
           }
           files.push({ path, before, current });
         }
         const write = async (key: 'before' | 'current') => {
-          const binding = this.runtime.acquire(['fs']);
+          const binding = this.environment.acquire(['fs']);
           try {
-            const targetFs = binding.runtime.fs!;
+            const targetFs = binding.environment.fs!;
             for (const file of files) {
               const bytes = file[key];
               if (bytes === undefined) {
-                try { await targetFs.remove(file.path); }
-                catch (error) { if ((unwrapErrorCause(error) as { code?: string } | null)?.code !== 'ENOENT') throw error; }
+                try {
+                  await targetFs.remove(file.path);
+                } catch (error) {
+                  if (!isHostFsNotFound(error) && (unwrapErrorCause(error) as { code?: string } | null)?.code !== 'ENOENT') {
+                    throw error;
+                  }
+                }
               } else {
                 await targetFs.mkdir(dirname(file.path), { recursive: true });
                 await targetFs.writeBytes(file.path, bytes);
               }
             }
-          } finally { binding.dispose(); }
+          } finally {
+            binding.dispose();
+          }
         };
         return {
-          paths: [...targets.keys()], rollback: () => write('current'),
+          paths: [...targets.keys()],
+          rollback: () => write('current'),
           apply: async () => {
-            try { await write('before'); }
-            catch (error) {
-              try { await write('current'); }
-              catch (rollbackError) { throw new AggregateError([error, rollbackError], 'File restoration and recovery failed; inspect the workspace before retrying.'); }
+            try {
+              await write('before');
+            } catch (error) {
+              try {
+                await write('current');
+              } catch (rollbackError) {
+                throw new AggregateError(
+                  [error, rollbackError],
+                  'File restoration and recovery failed; inspect the workspace before retrying.',
+                );
+              }
               throw error;
             }
           },
         };
-      } finally { lease.dispose(); }
+      } finally {
+        lease.dispose();
+      }
     });
   }
 
@@ -368,7 +418,9 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
     this.queue = run.then(
       () => undefined,
       (error) => {
-        if (!(error instanceof Error2 && error.code === ErrorCodes.REQUEST_INVALID)) onUnexpectedError(error);
+        if (!(error instanceof Error2 && error.code === ErrorCodes.REQUEST_INVALID)) {
+          onUnexpectedError(error);
+        }
       },
     );
     return run;
@@ -431,6 +483,11 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
       docs: this.docs,
       hostFs: this.hostFs,
       workspaceId: this.sessionCtx.workspaceId,
+      projectRoot: this.projectInfo.primaryByWorkspace[this.sessionCtx.workspaceId],
+      placement: {
+        environmentId: this.workdir.environmentId,
+        environmentCwd: this.workdir.cwd,
+      },
       sessionDir: this.sessionCtx.sessionDir,
       sessionId: this.sessionCtx.sessionId,
     });
@@ -552,17 +609,24 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
   ): Promise<
     Uint8Array | 'missing' | 'unreadable' | { oversizeBytes: number; mtimeMs?: number }
   > {
-    const absolute = isAbsolute(pathKey) ? pathKey : resolve(this.workspaceCtx.workDir, pathKey);
-    const lease = this.runtime.acquire(['fs']);
+    let lease: EnvironmentLease;
     try {
-      const fs = lease.runtime.fs;
+      lease = this.environment.acquire(['fs']);
+    } catch (error) {
+      if (error instanceof EnvironmentError) return 'unreadable';
+      throw error;
+    }
+    try {
+      const fs = lease.environment.fs;
       if (fs === undefined) return 'unreadable';
+      const path = lease.environment.path;
+      if (path === undefined) return 'unreadable';
+      const absolute = resolveWorkspacePath(path, this.workspaceCtx.workDir, pathKey);
       let info;
       try {
         info = await fs.stat(absolute);
       } catch (error) {
-        const code = (unwrapErrorCause(error) as { code?: unknown } | null)?.code;
-        return code === 'ENOENT' ? 'missing' : 'unreadable';
+        return isHostFsNotFound(error) ? 'missing' : 'unreadable';
       }
       if (!info.isFile) return 'unreadable';
       if (info.size > FILE_HISTORY_MAX_FILE_BYTES) {
@@ -589,21 +653,44 @@ export class AgentFileHistoryService extends Service implements IAgentFileHistor
 
   private pathKey(path: string): string {
     let raw = path;
-    if (isAbsolute(path)) {
-      const relativePath = relative(this.workspaceCtx.workDir, path);
-      if (relativePath !== '' && relativePath !== '..' && !relativePath.startsWith('../')) {
+    const { semantics, caseInsensitive } = this.pathSemantics();
+    if (semantics.isAbsolute(path)) {
+      const relativePath = semantics.relative(this.workspaceCtx.workDir, path);
+      if (
+        relativePath !== '' &&
+        !relativePath.startsWith('..') &&
+        !semantics.isAbsolute(relativePath)
+      ) {
         raw = relativePath;
       }
     }
-    const key = this.comparisonKey(raw);
+    const key = caseInsensitive ? raw.toLowerCase() : raw;
     const existing = this.history().tracked.find(
-      (tracked) => this.comparisonKey(tracked) === key,
+      (tracked) => (caseInsensitive ? tracked.toLowerCase() : tracked) === key,
     );
     return existing ?? raw;
   }
 
-  private comparisonKey(pathKey: string): string {
-    return isWindowsPath(this.workspaceCtx.workDir) ? pathKey.toLowerCase() : pathKey;
+  private pathSemantics(): {
+    semantics: WorkspacePathSemantics;
+    caseInsensitive: boolean;
+  } {
+    const path = this.inspectEnvironment()?.path;
+    if (path !== undefined) {
+      return { semantics: path, caseInsensitive: path.separator === '\\' };
+    }
+    return {
+      semantics: hostWorkspacePathSemantics,
+      caseInsensitive: isWindowsPath(this.workspaceCtx.workDir),
+    };
+  }
+
+  private inspectEnvironment(): Environment | undefined {
+    try {
+      return this.environment.inspect();
+    } catch {
+      return undefined;
+    }
   }
 }
 
@@ -703,7 +790,7 @@ function splitLines(content: string): string[] {
   if (content === '') return [];
   const lines = content.split('\n');
   if (lines.at(-1) === '') lines.pop();
-  else lines[lines.length - 1] = `${lines[lines.length - 1]!}\u0000`;
+  else lines[lines.length - 1] = `${lines.at(-1)!}\u0000`;
   return lines;
 }
 

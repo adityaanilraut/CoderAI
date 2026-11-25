@@ -33,16 +33,17 @@ test('shared notices retain hook blocking reasons, cron metadata, interruption r
 test('OAuth progress opens a validated URL once per agent/call/URL and leaves a fallback after browser failure', async () => {
   const messages = [], urls = [];
   const opener = new McpAuthorizationOpener(text => messages.push(text), async url => { urls.push(url); return false; });
-  const update = { kind: 'custom', customKind: 'mcp.oauth.authorization_url', customData: { serverName: 'example', authorizationUrl: 'https://example.test/authorize?secret=abc' } };
-  const progress = event('tool.progress', { toolCallId: 'call', update });
+  const authorization = { serverName: 'example', authorizationUrl: 'https://example.test/authorize?secret=abc' };
+  const fields = { 'mcp.oauth.authorization_url': authorization };
+  const progress = event('tool.updated', { toolCallId: 'call', taskId: 'task-1', status: 'running', fields });
   opener.handle(progress); opener.handle(progress);
   await Promise.resolve();
   assert.equal(urls.length, 1); assert.match(messages.join('\n'), /https:\/\/example.test\/authorize/); assert.match(messages.at(-1), /could not open/);
   opener.handle({ ...progress, agentId: 'child' }); assert.equal(urls.length, 2);
   for (const invalid of ['file:///etc/passwd', 'javascript:alert(1)', 'https://user:secret@example.test/', 'https://example.test/\n']) {
-    assert.equal(parseMcpAuthorization({ ...update, customData: { serverName: 'example', authorizationUrl: invalid } }), undefined);
+    assert.equal(parseMcpAuthorization({ 'mcp.oauth.authorization_url': { serverName: 'example', authorizationUrl: invalid } }), undefined);
   }
-  for (const invalid of [null, [], {}, { serverName: '', authorizationUrl: 'https://example.test' }]) assert.equal(parseMcpAuthorization({ ...update, customData: invalid }), undefined);
+  for (const invalid of [null, [], {}, { serverName: '', authorizationUrl: 'https://example.test' }]) assert.equal(parseMcpAuthorization({ 'mcp.oauth.authorization_url': invalid }), undefined);
   opener.clear(); opener.handle(progress); assert.equal(urls.length, 3);
 });
 
@@ -75,8 +76,8 @@ test('interleaved AgentSwarm children stream into the parent card and remain ind
   apply(event('tool.call.delta', { agentId: 'one', toolCallId: 'same', name: 'Read', argumentsPart: '{"path":"first"}' }));
   apply(event('tool.call.started', { agentId: 'one', toolCallId: 'same', name: 'Read', args: { path: 'one.txt' } }));
   apply(event('tool.call.started', { agentId: 'two', toolCallId: 'same', name: 'Bash', args: { command: 'second' } }));
-  apply(event('tool.progress', { agentId: 'two', toolCallId: 'same', update: { kind: 'stdout', text: 'old' } }));
-  apply(event('tool.progress', { agentId: 'two', toolCallId: 'same', update: { kind: 'stdout', text: 'new', replace: true } }));
+  apply(event('tool.updated', { agentId: 'two', toolCallId: 'same', taskId: 'task-2', status: 'running', fields: {}, output: { offset: 0, text: 'old' } }));
+  apply(event('tool.updated', { agentId: 'two', toolCallId: 'same', taskId: 'task-2', status: 'running', fields: { status: 'new', statusReplace: true } }));
   apply(event('agent.status.updated', { agentId: 'one', model: 'local-model', thinkingEffort: 'high', contextTokens: 777 }));
   apply(event('tool.result', { agentId: 'one', toolCallId: 'same', output: 'one result' }));
   apply(event('subagent.completed', { subagentId: 'one', resultSummary: 'one done' }));

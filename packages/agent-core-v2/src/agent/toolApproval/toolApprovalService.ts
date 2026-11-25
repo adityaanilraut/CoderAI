@@ -1,10 +1,12 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { randomUUID } from 'node:crypto';
 
 import { Service } from '#/_base/di/service';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { abortable, isUserCancellation } from '#/_base/utils/abort';
+import type { ApprovalScope } from '#/agent/interaction/approval';
+import { IProjectPermissionRulesService } from '#/agent/permissionRules/projectPermissionRules';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   ApprovalResponse,
@@ -55,7 +57,7 @@ export interface PermissionApprovalRequested extends PermissionApprovalRequested
 
 export interface PermissionApprovalResolvedPayload extends PermissionApprovalRequestedPayload {
   readonly decision: 'approved' | 'rejected' | 'cancelled' | 'error';
-  readonly scope?: 'session';
+  readonly scope?: ApprovalScope;
   readonly feedback?: string;
   readonly selectedLabel?: string;
   readonly error?: string;
@@ -74,6 +76,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
     @IAgentPermissionRulesService private readonly rulesService: IAgentPermissionRulesService,
+    @IProjectPermissionRulesService private readonly projectRules: IProjectPermissionRulesService,
     @ISessionContext private readonly session: ISessionContext,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
@@ -131,7 +134,14 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
         summary: action,
         detail: context.args,
       } as ToolInputDisplay);
+    const persistentScopes: Exclude<ApprovalScope, 'session'>[] = [];
+    const approvalRule = context.execution.approvalRule;
+    if (approvalRule !== undefined && !['sensitive-file-access-ask', 'git-control-path-access-ask', 'dangerous-command-ask', 'plan-shell-ask'].includes(origin)) {
+      if (this.projectRules.canPersist) persistentScopes.push('project');
+      persistentScopes.push('user');
+    }
     const approvalRequest = {
+      persistentScopes,
       id: `approval_${randomUUID()}`,
       sessionId: this.session.sessionId,
       agentId: this.scopeContext.agentId,
@@ -166,6 +176,14 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
         context.signal,
       );
       context.signal.throwIfAborted();
+      const scope = response.scope;
+      if (response.decision === 'approved' && (scope === 'project' || scope === 'user')) {
+        if (approvalRule === undefined || !persistentScopes.includes(scope)) {
+          throw new Error(`This action cannot be saved as a ${scope} permission rule.`);
+        }
+        await this.rulesService.addRules([{ decision: 'allow', scope, pattern: approvalRule }]);
+        context.signal.throwIfAborted();
+      }
     } catch (error) {
       if (isUserCancellation(error)) throw error;
       this.telemetry.track2('permission_approval_result', {
@@ -179,7 +197,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
         duration_ms: Date.now() - startedAt,
         session_cache_written: false,
         has_feedback: false,
-        trace_id: context.trace?.traceId,
+        request_id: context.trace?.requestId,
       });
       void this.dispatcher.dispatch(
         new PermissionApprovalResolved({
@@ -227,7 +245,7 @@ export class AgentToolApprovalService extends Service implements IAgentToolAppro
       duration_ms: Date.now() - startedAt,
       session_cache_written: sessionApprovalRule !== undefined,
       has_feedback: response.feedback !== undefined && response.feedback.length > 0,
-      trace_id: context.trace?.traceId,
+      request_id: context.trace?.requestId,
     });
 
     const resolved = result.resolveApproval?.(response);

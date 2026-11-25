@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 const { ApprovalDialog } = await import('../apps/coderai/src/tui/approval-dialog.ts');
 const { visibleWidth, stripTerminalSequences } = await import('../packages/pi-tui/src/utils.ts');
 
-function setup(rows = 32, preview = 'Example change') {
+function setup(rows = 32, preview = 'Example change', persistentScopes) {
   const answers = [];
-  const dialog = new ApprovalDialog({ toolCallId: 'call', toolName: 'Write', action: 'Write example.txt', display: { kind: 'generic', summary: preview } }, () => rows, answer => answers.push(answer), () => {});
+  const dialog = new ApprovalDialog({ toolCallId: 'call', toolName: 'Write', action: 'Write example.txt', display: { kind: 'generic', summary: preview }, persistentScopes }, () => rows, answer => answers.push(answer), () => {});
   return { dialog, answers };
 }
 
@@ -48,4 +48,19 @@ test('approval sanitizes terminal sequences before rendering action previews', (
   const f = setup(32, 'Before\u001b]52;c;c2VjcmV0\u0007After');
   assert.doesNotMatch(f.dialog.render(88).join('\n'), /52;c;|c2VjcmV0/);
   assert.match(f.dialog.render(88).join('\n'), /BeforeAfter/);
+});
+
+test('scoped approvals are offered independently and retain the original numbered shortcuts', () => {
+  for (const [key, expected] of [['2', 'always'], ['5', 'no'], ['6', 'always project'], ['7', 'always user']]) {
+    const { dialog, answers } = setup(16, 'Action preview', ['project', 'user']);
+    const rendered = dialog.render(80).map(stripTerminalSequences);
+    assert.ok(rendered.length <= 14);
+    assert.match(rendered.join('\n'), /Always \(this session\)/);
+    assert.match(rendered.join('\n'), /Always \(this project\)/);
+    assert.match(rendered.join('\n'), /Always \(user\)/);
+    dialog.handleInput(key); dialog.handleInput('\r');
+    assert.deepEqual(answers, [expected]);
+  }
+  const { dialog } = setup(32, 'Action preview', ['user']);
+  assert.doesNotMatch(dialog.render(88).join('\n'), /Always \(this project\)/);
 });

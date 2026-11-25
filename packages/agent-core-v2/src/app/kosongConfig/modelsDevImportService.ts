@@ -152,8 +152,12 @@ export class ModelsDevImportService implements IModelsDevImportService {
     }
 
     const config = await this.readyConfig();
+    await config.reload();
     const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-    const existing = providers[targetId];
+    const existing = Object.hasOwn(providers, targetId) ? providers[targetId] : undefined;
+    if (existing !== undefined && options.replaceExisting === false) {
+      throw new Error2(codes.CATALOG_IMPORT_INVALID, `provider ${targetId} already exists`);
+    }
     if (existing?.oauth !== undefined) {
       throw new Error2(
         codes.PROVIDER_OAUTH_MANAGED,
@@ -161,11 +165,13 @@ export class ModelsDevImportService implements IModelsDevImportService {
       );
     }
 
-    const provider: ProviderConfig = { type: resolution.wire };
-    provider.baseUrl = resolution.baseUrl;
+    if (options.apiKeyEnv !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(options.apiKeyEnv)) {
+      throw new Error2(codes.CATALOG_IMPORT_INVALID, 'Invalid inference API key environment variable name.');
+    }
+    const provider: ProviderConfig = { type: resolution.wire, baseUrl: resolution.baseUrl };
     const credential = reconcileProviderCredentialUpdate(
-      existing ?? {},
-      { apiKey: options.apiKey },
+      existing?.source?.['kind'] === 'apiJson' ? {} : existing ?? {},
+      { apiKey: options.apiKey, apiKeyEnv: options.apiKeyEnv },
       targetId,
     );
     if (!credential.ok) {
@@ -173,23 +179,32 @@ export class ModelsDevImportService implements IModelsDevImportService {
     }
     provider.apiKey = credential.apiKey;
     provider.apiKeyEnv = credential.apiKeyEnv;
-    await config.replace(PROVIDERS_SECTION, { ...providers, [targetId]: provider });
-
-    const records = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
-    const withoutTarget = Object.fromEntries(
-      Object.entries(records).filter(([, record]) => record.provider !== targetId),
+    const records = config.inspect<ModelsSection>(MODELS_SECTION).userValue;
+    const modelsForProvider = Object.entries(records ?? {}).filter(([, record]) => record.provider === targetId);
+    const nextModels = Object.fromEntries(
+      models.map(model => [`${targetId}/${model.id}`, modelsDevModelToRecord(targetId, model)]),
     );
-    await config.replace(MODELS_SECTION, withoutTarget);
-    const nextModels = { ...withoutTarget };
-    for (const model of models) {
-      nextModels[`${targetId}/${model.id}`] = modelsDevModelToRecord(targetId, model);
+    const sections: Record<string, unknown> = {
+      [PROVIDERS_SECTION]: { [targetId]: provider },
+      [MODELS_SECTION]: nextModels,
+    };
+    const expectedValues: Record<string, unknown> = {
+      [PROVIDERS_SECTION]: providers,
+      [MODELS_SECTION]: records,
+    };
+    const currentDefault = config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
+    if (!currentDefault?.trim()) {
+      sections[DEFAULT_MODEL_SECTION] = `${targetId}/${models[0]!.id}`;
+      expectedValues[DEFAULT_MODEL_SECTION] = currentDefault;
     }
-    await config.replace(MODELS_SECTION, nextModels);
-
-    const firstModel = models[0];
-    if (firstModel !== undefined) {
-      await seedDefaultModelWhenUnset(config, `${targetId}/${firstModel.id}`);
-    }
+    await config.replaceSections(sections, undefined, {
+      preserveUnknown: false,
+      exactKeys: {
+        [PROVIDERS_SECTION]: [targetId],
+        [MODELS_SECTION]: [...new Set([...modelsForProvider.map(([key]) => key), ...Object.keys(nextModels)])],
+      },
+      expectedValues,
+    });
 
     const imported = await this.modelCatalog.getProvider(targetId);
     return { provider: imported, modelsImported: models.length };
@@ -332,12 +347,6 @@ export class ModelsDevImportService implements IModelsDevImportService {
       credentialEnv: credentialEnvHints(Object.values(entries)),
     };
   }
-}
-
-async function seedDefaultModelWhenUnset(config: IConfigService, alias: string): Promise<void> {
-  const current = config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
-  if (current !== undefined && current.trim() !== '') return;
-  await config.replace(DEFAULT_MODEL_SECTION, alias);
 }
 
 function truncateUpstreamMessage(err: unknown, limit = 300): string {
