@@ -66,17 +66,19 @@ Run `coderai --setup` or use `/setup` in a conversation. The dashboard shows the
 
 | Connection | How to connect | What you use |
 | --- | --- | --- |
-| ChatGPT | **Connect ChatGPT** | Your account's Codex allowance, subject to plan limits and any additional credits |
-| OpenAI API | **Add a provider → OpenAI API** | Separate API billing using an API key |
+| ChatGPT | **Sign in with ChatGPT** | Eligible ChatGPT plan usage and any applicable credits, subject to sharing limits |
+| OpenAI API | **Add a provider → OpenAI API** | Separate Platform billing using an API key |
 
-Platform API keys use separate billing. OpenAI also offers [Sign in with ChatGPT](https://github.com/openai/sign-in-with-chatgpt-devkit) for eligible apps to make Responses API calls with the user’s permission and plan allowance. CoderAI’s current **Connect ChatGPT** option uses Codex and does not request that separate permission. See [Codex plan usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) and [OpenAI billing](https://help.openai.com/en/articles/9039756-billing-settings-in-chatgpt-vs-platform).
+CoderAI calls the Responses API directly. It manages the conversation, tools, MCP connections and permissions. No Codex installation is required. OpenAI controls plan eligibility and available models. See [Using your ChatGPT plan in other apps and sites](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites) and [ChatGPT usage settings](https://chatgpt.com/settings/usage).
 
-1. For ChatGPT, install a current [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) on your PATH, for example with `npm install -g @openai/codex`. This optional dependency is separate from the CoderAI executable.
-2. Choose **Connect ChatGPT**. Open the displayed link on the same machine, or choose **Use a device code** for SSH if your account permits it. Keep the code private.
-3. Select a model and choose **Save and use as default**. Codex supplies the available IDs and input capabilities. If it omits the context window, CoderAI suggests an editable 64,000-token budget for compaction. This estimate can differ from the model limit.
-4. In an existing conversation use `/model` to change the active model. A saved default applies to new conversations. Check for `CODERAI_MODEL_NAME` or `KIMI_MODEL_NAME` overrides, which take precedence over defaults and can select an API-billed provider.
+1. Run `coderai --setup` and select **Sign in with ChatGPT → Continue in a browser**.
+2. Open the printed link on the same machine within five minutes. Approve plan sharing for CoderAI. Signing in with identity permissions alone cannot enable model calls. Keep the link private.
+3. Choose an available model and **Save and use as default**. When the service omits a context window, CoderAI suggests an editable 64,000-token compaction budget. The model's actual limit may differ.
+4. Start a new conversation or use `/model` in an existing one. The `CODERAI_MODEL_NAME` and `KIMI_MODEL_NAME` environment overrides take precedence over your saved default and can select an API-billed provider.
 
-Codex handles authentication under `$CODERAI_HOME/codex` (normally `~/.coderai/codex`). This requires a separate sign-in from your usual Codex CLI. CoderAI stores the provider and aliases in `config.toml` and never copies the account tokens there. Use **Manage providers → chatgpt → Sign out of ChatGPT** to sign out. Removing a provider only removes its configuration and aliases. ChatGPT mode requires a ChatGPT-authenticated session for each request. It cannot fall back to an API key.
+**Upgrading from the Codex connection** requires a fresh sign-in. Existing `chatgpt` aliases and defaults are preserved. Select your existing model and choose **Use … as default** to reuse its alias. If the new catalog omits it, choose an available model. CoderAI leaves old Codex credentials untouched and never uses them for this connection.
+
+Credentials are stored separately from `config.toml` under `$CODERAI_HOME/credentials/chatgpt`. On macOS, Bun stores the encryption key in Keychain. Elsewhere CoderAI uses a local unencrypted credential file with owner-only permissions on POSIX. Keep your CoderAI home private. To disconnect, choose **Manage providers → chatgpt → Sign out of ChatGPT**. Removing a provider alone keeps the sign-in. The ChatGPT provider never falls back to an API key.
 
 ### Model discovery
 
@@ -287,7 +289,7 @@ Tests run real engine/provider adapters against a local deterministic test endpo
 
 Known limits: live-provider inference requires credentials and is not covered by the deterministic suite. Provider tool/media paths beyond Kimi and OpenAI and remote MCP authentication have not all been exercised end to end. Inline previews depend on terminal and format support, as described above. Automatic updates and remote application integrations are outside this terminal host. Background commands stop when CoderAI exits; detached process retention and live reattachment are not supported by this host. Windows CI runs portable headless checks. Automated PTY coverage runs on Linux and macOS. Standalone checks run on each release build host.
 
-Manage providers in setup, with CLI commands, in TOML or through environment variables. ChatGPT uses the interactive Codex sign-in flow. The JSON event stream is CoderAI's own format, not Kimi's `stream-json` protocol. Task output is text-based. Prompts submitted during a turn wait in the queue; `/btw` runs in a separate agent in the current session; task browsing, output viewing, and stopping tasks remain available immediately. Use `/attach PATH` or clipboard paste to stage media for the next interactive prompt; `/attach list`, `/attach clear`, and `/attach remove NUMBER` manage staged files. Use `coderai providers`, `coderai models`, `coderai mcp`, `coderai permission-default`, and `coderai doctor` for local configuration and diagnostics; other settings can be edited in TOML. Imported session context is a textual conversion and may omit unsupported source events. Use `--wait-background` in headless mode to wait for background tasks for up to five minutes; completion does not start another model turn.
+Manage providers in setup, with CLI commands, in TOML or through environment variables. ChatGPT uses a browser sign-in with plan sharing. The JSON event stream is CoderAI's own format, not Kimi's `stream-json` protocol. Task output is text-based. Prompts submitted during a turn wait in the queue; `/btw` runs in a separate agent in the current session; task browsing, output viewing, and stopping tasks remain available immediately. Use `/attach PATH` or clipboard paste to stage media for the next interactive prompt; `/attach list`, `/attach clear`, and `/attach remove NUMBER` manage staged files. Use `coderai providers`, `coderai models`, `coderai mcp`, `coderai permission-default`, and `coderai doctor` for local configuration and diagnostics; other settings can be edited in TOML. Imported session context is a textual conversion and may omit unsupported source events. Use `--wait-background` in headless mode to wait for background tasks for up to five minutes; completion does not start another model turn.
 
 ## License
 

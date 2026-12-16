@@ -35,7 +35,7 @@ export function resolveModelAuthMaterial(args: {
     if (args.provider.apiKey || args.provider.apiKeyEnv || args.provider.baseUrl || args.provider.oauth ||
         args.model.apiKey || args.model.baseUrl || args.model.oauth ||
         (args.model.protocol && args.model.protocol !== 'openai_responses')) {
-      throw new Error2(CONFIG_INVALID_ERROR_CODE, 'ChatGPT requires Codex sign-in without a custom endpoint, protocol or API key.');
+      throw new Error2(CONFIG_INVALID_ERROR_CODE, 'ChatGPT requires direct sign-in without a custom endpoint, protocol or API key.');
     }
     return {};
   }

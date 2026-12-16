@@ -1,4 +1,4 @@
-import { connectChatGPT, disconnectChatGPT, readChatGPTAccount } from '@coderai/agent-core-v2/llm-adapter/provider/codex-client';
+import { connectChatGPT, disconnectChatGPT, readChatGPTAccount } from '@coderai/agent-core-v2/llm-adapter/provider/chatgpt-auth';
 import chalk from 'chalk';
 import type { Runtime } from './runtime.js';
 import { ambientProviderCredentials, importProviders, refreshProviders, removeProvider, setDefaultModel, setModel, setProvider } from './config-commands.js';
@@ -16,7 +16,7 @@ const presets = [
   { name: 'Custom provider', id: '', type: '', url: '', key: '' },
   { name: 'Amazon Bedrock', id: 'bedrock', type: 'bedrock', url: '', key: 'AWS_BEARER_TOKEN_BEDROCK' },
   { name: 'Google Vertex AI', id: 'vertex', type: 'vertexai', url: '', key: 'VERTEXAI_API_KEY' },
-  { name: 'ChatGPT · sign in with OpenAI', id: 'chatgpt', type: 'chatgpt', url: '', key: '' },
+  { name: 'Sign in with ChatGPT', id: 'chatgpt', type: 'chatgpt', url: '', key: '' },
 ];
 const protocols = [
   { label: 'OpenAI Chat Completions', description: 'openai · also used by DeepSeek and compatible services', type: 'openai' },
@@ -211,19 +211,16 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
     return true;
   };
 
-  let chatgptPlan: string | null | undefined;
+  let chatgptConnected: boolean | undefined;
   const signIn = async (existing?: string) => {
-    note('ChatGPT uses the Codex allowance on your OpenAI account. Plan limits and credit charges may apply.');
-    note('Requires the official Codex CLI. Sign-in is stored separately under your CoderAI home.');
-    const method = await menu(prompt, 'Connect ChatGPT', [
-      { label: 'Continue in a browser', description: 'Open the sign-in link on this computer' },
-      { label: 'Use a device code', description: 'For SSH or a remote computer' },
-    ]);
-    if (!method) return;
-    note('Waiting for ChatGPT sign-in · Ctrl+C to cancel');
-    const account = await cancellable(signal => connectChatGPT(method === 1 ? 'chatgpt' : 'chatgptDeviceCode', note, signal));
-    chatgptPlan = account.planType ?? 'Codex';
-    note(`ChatGPT connected · ${chatgptPlan}`);
+    note('Approve plan sharing in your browser. Model access and usage limits depend on your ChatGPT account.');
+    note('Manage usage at https://chatgpt.com/settings/usage');
+    if (!await menu(prompt, 'Sign in with ChatGPT', [
+      { label: 'Continue in a browser', description: 'Open the sign-in link on this computer · Ctrl+C to cancel' },
+    ])) return;
+    await cancellable(signal => connectChatGPT(note, signal));
+    chatgptConnected = true;
+    note('ChatGPT connected · plan sharing enabled');
     const { providers } = await runtime.harness.getConfig({ reload: true });
     const id = existing ?? Object.keys(providers).find(key => !key.startsWith('__') && providers[key]?.type === 'chatgpt') ?? availableName('chatgpt', providers);
     if (!providers[id]) await runtime.harness.setConfig({ providers: { [id]: { type: 'chatgpt' } } });
@@ -231,7 +228,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
   };
 
   const addProvider = async () => {
-    const choice = await menu(prompt, 'Add provider · choose a service', presets.map(p => ({ label: p.name, description: p.type === 'chatgpt' ? 'Use your ChatGPT plan through Codex' : p.url || ambientProviderCredentials(p.type) || 'Bring your own API endpoint' })));
+    const choice = await menu(prompt, 'Add provider · choose a service', presets.map(p => ({ label: p.name, description: p.type === 'chatgpt' ? 'Use your ChatGPT plan' : p.url || ambientProviderCredentials(p.type) || 'Bring your own API endpoint' })));
     if (!choice) return;
     const preset = presets[choice - 1]!;
     if (preset.type === 'chatgpt') return signIn();
@@ -266,7 +263,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
     if (!action) return;
     if (action === 2) {
       const aliases = Object.entries(config.models ?? {}).filter(([, model]) => model.provider === id).map(([alias]) => alias);
-      if (chatgpt) note('Removing aliases keeps the Codex sign-in. Use Sign out first to disconnect this account.');
+      if (chatgpt) note('Removing aliases keeps the ChatGPT sign-in. Use Sign out first to disconnect this account.');
       note(`This removes ${id} and ${aliases.length} model(s): ${aliases.join(', ') || '(none)'}.`);
       if (await menu(prompt, 'Remove this provider?', ['Keep provider', 'Remove provider'], 0) === 2) await removeProvider(runtime, id);
       return;
@@ -274,8 +271,9 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
     if (chatgpt) {
       if (action === 1) await signIn(id);
       else if (await menu(prompt, 'Sign out for all CoderAI ChatGPT models?', ['Stay signed in', 'Sign out']) === 2) {
-        await disconnectChatGPT();
-        chatgptPlan = null;
+        const revoked = await disconnectChatGPT();
+        if (!revoked) failure('Signed out locally. Check ChatGPT settings to revoke the app connection.');
+        chatgptConnected = false;
         note('Signed out. Saved aliases are unchanged.');
       }
       return;
@@ -315,18 +313,18 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
       const active = current && config.providers[current.provider];
       const missingKey = active?.apiKeyEnv && !process.env[active.apiKeyEnv]?.trim();
       if (missingKey) failure(`Set ${active.apiKeyEnv} before chatting, or update provider credentials.`);
-      if (chatgptPlan === undefined && providers.some(([, provider]) => provider.type === 'chatgpt')) {
-        try { chatgptPlan = (await cancellable(readChatGPTAccount)).planType ?? 'Codex'; }
+      if (chatgptConnected === undefined && providers.some(([, provider]) => provider.type === 'chatgpt')) {
+        try { await cancellable(readChatGPTAccount); chatgptConnected = true; }
         catch (error) {
           if (error instanceof Error && error.name === 'AbortError') throw error;
-          chatgptPlan = null;
+          chatgptConnected = false;
           failure(error instanceof Error ? error.message : 'Could not verify ChatGPT sign-in.');
         }
       }
-      const needsLogin = active?.type === 'chatgpt' && !chatgptPlan;
-      if (needsLogin) failure('Choose Connect ChatGPT to use the saved default.');
+      const needsLogin = active?.type === 'chatgpt' && !chatgptConnected;
+      if (needsLogin) failure('Choose Sign in with ChatGPT to use the saved default.');
       const ready = !!active && !missingKey && !needsLogin;
-      const step = !providers.length ? 0 : !models.length ? 1 : !active ? 2 : 3;
+      const step = !providers.length || needsLogin ? 0 : !models.length ? 1 : !active ? 2 : 3;
       const stages = ['Connect', 'Select model', 'Set default'];
       const progress = stages.map((label, index) => index < step ? chalk.hex(colors.success)(`✓ ${label}`) : index === step ? chalk.bold(`› ${label}`) : chalk.hex(colors.textMuted)(label));
       process.stdout.write(`  ${progress.join('   ')}\n`);
@@ -334,7 +332,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
         { section: 'Connection & default', label: 'Add a provider', description: 'OpenAI API, ChatGPT, Anthropic, Google or another service' },
         { label: 'Add a model', description: 'Browse provider models or enter a model ID' },
         { label: 'Choose default model', description: config.defaultModel ? `Current: ${config.defaultModel}` : 'Choose the model used for new conversations' },
-        { label: 'Connect ChatGPT', description: 'Sign in with OpenAI · uses your Codex allowance' },
+        { label: 'Sign in with ChatGPT', description: 'Use your ChatGPT plan · manage limits in ChatGPT settings' },
         { section: 'Manage', label: 'Manage providers', description: 'Edit credentials and endpoints, or remove a provider' },
         { label: 'Edit a model', description: 'Change an existing model ID, context limit, or capabilities' },
         { label: 'Import provider registry', description: 'Import or replace providers and models from an api.json URL' },
@@ -396,7 +394,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
         note('Providers');
         if (!providers.length) note('  No providers configured.');
         for (const [id, provider] of providers) {
-          const keyStatus = provider.type === 'chatgpt' ? (chatgptPlan ? `Connected · ${chatgptPlan}` : 'Sign-in required') : provider.apiKey ? 'API key saved' : provider.apiKeyEnv ? `${provider.apiKeyEnv} (${process.env[provider.apiKeyEnv]?.trim() ? 'set' : 'not set'})` : 'environment / default credentials';
+          const keyStatus = provider.type === 'chatgpt' ? (chatgptConnected ? 'Connected · ChatGPT plan' : 'Sign-in required') : provider.apiKey ? 'API key saved' : provider.apiKeyEnv ? `${provider.apiKeyEnv} (${process.env[provider.apiKeyEnv]?.trim() ? 'set' : 'not set'})` : 'environment / default credentials';
           note(`  ${id} · ${provider.type} · ${keyStatus}`);
         }
         note('Models');

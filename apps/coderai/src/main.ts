@@ -36,7 +36,7 @@ const program = new Command().name('coderai').description('CoderAI — a termina
   .option('--yolo', 'automatically approve ordinary tool actions (explicit opt-in)')
   .option('--trust', 'trust this workspace and activate its configuration');
 program.command('login', { hidden: true }).description('show API-key setup guidance').action(() => {
-  writeTerminalOutput('CoderAI does not require an account login.\nFor ChatGPT plan access, run coderai --setup and choose Connect ChatGPT.\nOpenAI API usage is billed separately.\nSet CODERAI_MODEL_NAME and OPENAI_API_KEY to use an OpenAI-compatible API.\nFor a custom endpoint, also set CODERAI_MODEL_BASE_URL.\nSee README.md for other providers and config.toml examples.\n');
+  writeTerminalOutput('CoderAI does not require an account login.\nFor ChatGPT plan access, run coderai --setup and choose Sign in with ChatGPT.\nOpenAI API usage is billed separately.\nSet CODERAI_MODEL_NAME and OPENAI_API_KEY to use an OpenAI-compatible API.\nFor a custom endpoint, also set CODERAI_MODEL_BASE_URL.\nSee README.md for other providers and config.toml examples.\n');
 });
 async function withRuntime(run: (runtime: Runtime) => Promise<void>, useModelOverride = false): Promise<void> {
   const opts = program.opts();

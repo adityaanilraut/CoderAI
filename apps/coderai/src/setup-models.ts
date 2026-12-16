@@ -1,8 +1,8 @@
-import { listChatGPTModels } from '@coderai/agent-core-v2/llm-adapter/provider/codex-client';
+import { chatGPTRequest } from '@coderai/agent-core-v2/llm-adapter/provider/chatgpt-auth';
 import { fetchCustomRegistry, readCustomRegistrySource } from '@coderai/oauth';
 import type { ProviderConfig } from '@coderai/sdk';
 
-// Codex model/list exposes modalities and effort options but may omit window size.
+// ChatGPT model discovery may omit the context window.
 // This is an editable compaction budget, never a claim about the server limit.
 export const CHATGPT_CONTEXT_BUDGET = 64_000;
 
@@ -14,13 +14,27 @@ const positive = (value: unknown): number | undefined => typeof value === 'numbe
 /** Fetch metadata only. Never generate a completion or include a credential in diagnostics. */
 export async function discoverProviderModels(provider: ProviderConfig, signal?: AbortSignal): Promise<DiscoveredModel[]> {
   if (provider.type === 'chatgpt') {
-    return (await listChatGPTModels(signal)).map(item => ({
-      id: item.model, name: item.displayName, context: positive(item.contextWindow),
-      capabilities: [
-        ...(item.inputModalities?.includes('image') ? ['image_in'] : []),
-        ...(item.supportedReasoningEfforts?.length ? ['thinking'] : []),
-      ],
-    }));
+    const timeout = AbortSignal.timeout(15_000);
+    const response = await chatGPTRequest('models', signal ? AbortSignal.any([signal, timeout]) : timeout);
+    const models = record(await response.json().catch(() => null))['models'];
+    if (!Array.isArray(models)) throw new Error('Invalid ChatGPT model catalog.');
+    const visible = new Map<string, DiscoveredModel>();
+    for (const entry of models) {
+      const m = record(entry);
+      const id = m['slug'];
+      if (m['visibility'] !== 'list' || typeof id !== 'string' || !/^[a-zA-Z0-9._:/-]{1,200}$/.test(id)) continue;
+      const inputs = m['input_modalities'];
+      const efforts = m['supported_reasoning_levels'] ?? m['supported_reasoning_efforts'];
+      visible.set(id, {
+        id, name: typeof m['display_name'] === 'string' ? m['display_name'] : id,
+        context: positive(m['context_window']),
+        capabilities: [
+          ...(Array.isArray(inputs) && inputs.includes('image') ? ['image_in'] : []),
+          ...(Array.isArray(efforts) && efforts.length ? ['thinking'] : []),
+        ],
+      });
+    }
+    return [...visible.values()];
   }
   if (provider.type === 'bedrock') throw new Error('Enter a Bedrock model or inference profile ID manually.');
   if (provider.type === 'vertexai') throw new Error('Vertex AI model discovery is unavailable. Enter a model ID manually.');

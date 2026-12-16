@@ -63,7 +63,7 @@ import {
   type ProviderConfig,
   type ProvidersChangedEvent,
 } from '#/llm-adapter/provider/provider';
-import { readChatGPTAccount } from '#/llm-adapter/provider/codex-client';
+import { readChatGPTAccount } from '#/llm-adapter/provider/chatgpt-auth';
 import { isOAuthCatalogVendor, usesVertexAI } from '#/llm-adapter/provider/provider-definition';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IRegionService } from '#/app/region/region';

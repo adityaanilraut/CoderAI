@@ -38,7 +38,7 @@ export async function doctor(runtime: Runtime, output: (text: string) => void = 
 export async function listProviders(runtime: Runtime): Promise<void> {
   const config = await runtime.harness.getConfig();
   const entries = Object.entries(config.providers);
-  writeTerminalOutput(entries.length ? entries.map(([id, provider]) => `${id}\t${provider.type}\t${provider.type === 'chatgpt' ? 'ChatGPT plan via Codex' : provider.apiKeyEnv ? `key: ${provider.apiKeyEnv}` : provider.apiKey ? 'key: configured' : 'key: environment/default'}\n`).join('') : 'No providers configured.\n');
+  writeTerminalOutput(entries.length ? entries.map(([id, provider]) => `${id}\t${provider.type}\t${provider.type === 'chatgpt' ? 'ChatGPT plan' : provider.apiKeyEnv ? `key: ${provider.apiKeyEnv}` : provider.apiKey ? 'key: configured' : 'key: environment/default'}\n`).join('') : 'No providers configured.\n');
 }
 
 export function ambientProviderCredentials(type: string): string | undefined {

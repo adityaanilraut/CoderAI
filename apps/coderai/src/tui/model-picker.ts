@@ -65,7 +65,7 @@ export async function chooseModel(runtime: Runtime, view: TerminalView): Promise
     const models = Object.entries(config.models ?? {});
     const providerIds = [...new Set([...Object.keys(config.providers ?? {}), ...models.map(([, model]) => model.provider)])].sort();
     const providerName = (id: string) => {
-      if (config.providers[id]?.type === 'chatgpt') return 'ChatGPT · Codex';
+      if (config.providers[id]?.type === 'chatgpt') return 'ChatGPT plan';
       const name = id === '__kimi_env__' ? config.providers[id]?.type ?? id : id;
       return ({ openai: 'OpenAI', anthropic: 'Anthropic', deepseek: 'DeepSeek', meta: 'Meta', google: 'Google', 'google-genai': 'Google', kimi: 'Kimi' } as Record<string, string>)[name.toLowerCase()] ?? name;
     };
