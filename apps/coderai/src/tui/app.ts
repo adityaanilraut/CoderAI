@@ -48,6 +48,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
   let busy = true;
   let stopping = false;
   let shellId: string | undefined;
+  let resumeAfterShell = false;
   let editing = false;
   let observingTurn = false;
   let pendingPrompt: string | undefined;
@@ -565,12 +566,30 @@ export async function interactive(runtime: Runtime): Promise<void> {
       await refreshStatus();
       return;
     }
+    if (text === '/goal resume' && !queuedObjective) {
+      const session = runtime.session;
+      if (!session) { view.message('No active conversation.'); return; }
+      if (shellId) {
+        resumeAfterShell = true;
+        view.message('Goal resume requested after the shell command.');
+        return;
+      }
+      if (observingTurn && activeTurnId !== undefined) {
+        try { await session.resumeGoal({ continueIfPaused: true, continueIfBlocked: true }); }
+        catch (error) { view.message(`Goal error: ${error instanceof Error ? error.message : String(error)}`); }
+        return;
+      }
+    }
     if (text === '/goal' || text === '/goal status' || text === '/goal pause' || text === '/goal cancel') {
       try {
         if (!runtime.session) { view.message('No active conversation.'); return; }
         if (text === '/goal pause' || text === '/goal cancel') {
+          resumeAfterShell = false;
           if (text.endsWith('pause')) await runtime.session.pauseGoal(); else await runtime.session.cancelGoal();
-          if (runningGoal) await runtime.session.cancel();
+          if (runningGoal) {
+            if (activeTurnId === undefined) await runtime.cancelPending();
+            else await runtime.session.cancel({ turnId: activeTurnId });
+          }
           view.message(text.endsWith('pause') ? 'Goal paused.' : 'Goal cancelled.');
         } else {
           const { goal } = await runtime.session.getGoal();
@@ -626,7 +645,8 @@ export async function interactive(runtime: Runtime): Promise<void> {
         await steer(session, text);
       } else {
         const queue = queueFor();
-        const takesMedia = swarmTask(text) !== undefined || !text.startsWith('/') && !text.startsWith('!') || text.startsWith('/goal ') || skillCommands.has(name.slice(1)) || pluginCommands.has(name.slice(1));
+        const takesMedia = swarmTask(text) !== undefined || !text.startsWith('/') && !text.startsWith('!') ||
+          (text.startsWith('/goal ') && text !== '/goal resume') || skillCommands.has(name.slice(1)) || pluginCommands.has(name.slice(1));
         const staged = takesMedia ? attachments.splice(0) : [];
         queue.push({ text, attachments: staged }); view.message(`Queued (${queue.length}): ${text}`); await refreshStatus();
       }
@@ -649,7 +669,10 @@ export async function interactive(runtime: Runtime): Promise<void> {
       if (text.startsWith('/goal ')) {
         const argument = text.slice(6).trim();
         if (!argument) { view.message('Usage: /goal <objective>|status|pause|resume|cancel|replace <objective>'); return; }
-        if (argument === 'resume') { if (!queuedObjective) goalAction = () => session.resumeGoal(); prompt = queuedObjective ?? 'Resume the active goal.'; }
+        if (argument === 'resume') {
+          if (queuedObjective) prompt = queuedObjective;
+          else dispatch = 'resume-goal';
+        }
         else {
           const replace = argument.startsWith('replace ');
           prompt = replace ? argument.slice(8).trim() : argument;
@@ -696,7 +719,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
       } else {
         const controller = new AbortController();
         submissionAbort = controller;
-        if (!queued && !queuedObjective) staged = attachments.splice(0);
+        if (!queued && !queuedObjective && dispatch !== 'resume-goal') staged = attachments.splice(0);
         let input: PromptInput | undefined;
         if (staged.length) {
           view.setWorkspaceStatus(session.workDir, attachments);
@@ -704,7 +727,7 @@ export async function interactive(runtime: Runtime): Promise<void> {
         }
         controller.signal.throwIfAborted();
         if (goalAction) await goalAction();
-        if (followGoal) view.message(`Goal started: ${prompt}`);
+        if (followGoal && dispatch !== 'resume-goal') view.message(`Goal started: ${prompt}`);
         const inline = inlineSkillActivations(text, skillCommands);
         if (skill) {
           const activation = { ...skill, args: commandArgs || undefined };
@@ -720,7 +743,8 @@ export async function interactive(runtime: Runtime): Promise<void> {
           dispatch = (current, promptId, signal) => current.prompt(mediaInput, { promptId, signal });
         }
         if (staged.length) view.message(`Attached: ${staged.join(', ')}`);
-        pendingPrompt = text; view.userMessage(text); activity.waiting();
+        if (dispatch !== 'resume-goal') { pendingPrompt = text; view.userMessage(text); }
+        activity.waiting();
         observingTurn = true;
         runningGoal = followGoal;
         let goalTurns = 0;
@@ -730,7 +754,11 @@ export async function interactive(runtime: Runtime): Promise<void> {
           if (owned && event.type === 'turn.started') turnStarted = true;
           activity.handle(event);
           switch (event.type) {
-            case 'turn.started': if (event.agentId === 'main' && goalTurns++ > 0 && followGoal) { view.beginAssistant(); view.message('Continuing goal…'); } break;
+            case 'turn.started':
+              if ((goalTurns++ > 0 || dispatch === 'resume-goal') && followGoal) {
+                view.beginAssistant(); view.message('Continuing goal…');
+              }
+              break;
             case 'assistant.delta': view.delta(event.delta); break;
             case 'tool.call.started':
               if (event.agentId === 'main' && event.name === 'TodoList') { todoCalls.add(event.toolCallId); view.hideTool(event.agentId, event.toolCallId); view.beginAssistant(false); }
@@ -825,6 +853,11 @@ export async function interactive(runtime: Runtime): Promise<void> {
     busy = false;
     setDetachHint(false);
     if (stopping) return;
+    if (resumeAfterShell) {
+      resumeAfterShell = false;
+      submitInput('/goal resume');
+      return;
+    }
     if (objective) {
       view.message(`Starting upcoming goal: ${objective}`);
       submitInput('/goal resume', undefined, objective);

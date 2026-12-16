@@ -59,7 +59,13 @@ export async function fixture() {
       req.socket.on('close', () => res.destroy());
       return;
     }
-    if (serialized.includes('SCENARIO goal-pause') && requests.filter(r => JSON.stringify(r.messages ?? []).includes('SCENARIO goal-pause')).length === 1) { req.socket.on('close', () => res.destroy()); return; }
+    if (serialized.includes('SCENARIO goal-pause') && requests.filter(r => JSON.stringify(r.messages ?? []).includes('SCENARIO goal-pause')).length === 1) {
+      const chunk = { id: 'fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta: { role: 'assistant', content: 'Goal fixture is waiting. ' }, finish_reason: null }] };
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+      req.socket.on('close', () => res.destroy());
+      return;
+    }
     if (serialized.includes('SCENARIO wait') && !serialized.includes('recovered') && !serialized.includes('This is a side-channel conversation with the user.')) { req.socket.on('close', () => res.destroy()); return; }
     let content = 'Hello from the deterministic provider.';
     let call;
@@ -211,6 +217,10 @@ export async function fixture() {
     const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: `call_${results.length}`, type: 'function', function: { name: call[0], arguments: JSON.stringify(call[1]) } }] } : { role: 'assistant', content };
     const chunk = d => ({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta: d, finish_reason: null }] });
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (serialized.includes('SCENARIO goal-resume-live') && requests.filter(r => JSON.stringify(r.messages ?? []).includes('SCENARIO goal-resume-live')).length === 1) {
+      res.write(`data: ${JSON.stringify(chunk({ role: 'assistant', content: 'Existing model turn is still running. ' }))}\n\n`);
+      await new Promise(resolve => setTimeout(resolve, 3000));
+    }
     if (phase3Prompt.includes('SCENARIO phase3-thinking')) {
       res.write(`data: ${JSON.stringify(chunk({ reasoning_content: 'Early thinking fixture line.\nAnother thinking line.\nFinal thinking preview.\nStill thinking.' }))}\n\n`);
       await new Promise(resolve => setTimeout(resolve, 2400));

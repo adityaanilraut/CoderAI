@@ -12,7 +12,7 @@ import {
 } from '@coderai/sdk';
 
 export class ModelSetupRequired extends Error {}
-type PromptDispatch = (session: Session, promptId: string, signal: AbortSignal) => Promise<unknown>;
+type PromptDispatch = 'resume-goal' | ((session: Session, promptId: string, signal: AbortSignal) => Promise<unknown>);
 export interface RuntimeOptions {
   cwd: string;
   interactive?: boolean;
@@ -247,6 +247,7 @@ export class Runtime {
       let goalOutcomePending = false;
       let goalOutcomePromptId: string | undefined;
       let goal: GoalSnapshot | null | undefined = initialGoal;
+      let resumedPausedGoal = false;
       let lastReason: string | undefined;
       const taskIds = new Set<string>();
       let settled = false;
@@ -258,7 +259,7 @@ export class Runtime {
       pending.cancel = async () => {
         const turnId = activeTurn;
         controller.abort();
-        if (turnId !== undefined && turnId !== primaryTurn) await session.cancel({ turnId });
+        if (turnId !== undefined && (turnId !== primaryTurn || dispatch === 'resume-goal')) await session.cancel({ turnId });
       };
       const cleanup = () => {
         off();
@@ -287,13 +288,13 @@ export class Runtime {
         if (event.type === 'turn.started') {
           const origin = event.origin;
           const isPrimary = event.promptId === promptId;
-          const isGoalContinuation = goal?.status === 'active' && primaryTurn !== undefined &&
+          const isGoalContinuation = goal?.status === 'active' && (primaryTurn !== undefined || dispatch === 'resume-goal') &&
             origin?.kind === 'system_trigger' && origin.name === 'goal_continuation' && origin.goalId === goal.goalId;
           const isBackgroundContinuation = checkingBackground && origin?.kind === 'task' && taskIds.has(origin.taskId);
           const isSteeredContinuation = steeredPending && primaryTurn !== undefined && origin?.kind === 'user';
           const isGoalOutcomeContinuation = goalOutcomePromptId !== undefined && event.promptId === goalOutcomePromptId;
           if (isPrimary || isGoalContinuation || isBackgroundContinuation || isSteeredContinuation || isGoalOutcomeContinuation) {
-            if (isPrimary) primaryTurn = event.turnId;
+            if (isPrimary || (isGoalContinuation && primaryTurn === undefined)) primaryTurn = event.turnId;
             if (isSteeredContinuation) steeredPending = false;
             if (isGoalOutcomeContinuation) {
               goalOutcomePending = false;
@@ -311,6 +312,7 @@ export class Runtime {
           const owned = goal != null && (event.snapshot?.goalId ?? event.goalId) === goal.goalId;
           onEvent(event, owned);
           if (!owned) return;
+          if (goal?.status === 'paused' && event.snapshot?.status === 'active' && activeTurn !== undefined) resumedPausedGoal = true;
           if (activeTurn !== undefined && (event.snapshot?.status === 'complete' || event.snapshot?.status === 'blocked')) {
             goalOutcomePending = true;
           }
@@ -353,7 +355,9 @@ export class Runtime {
         const cappedGoal = goal?.status === 'active' && event.reason === 'failed' &&
           (event.interruptReason === 'max_steps' || event.error?.code === 'loop.max_steps_exceeded');
         lastReason = cappedGoal ? 'completed' : event.reason;
-        if (goal?.status !== 'active' || (!cappedGoal && event.reason !== 'completed')) complete(lastReason);
+        const waitingForResumedGoal = resumedPausedGoal && goal?.status === 'active' && event.reason === 'cancelled';
+        resumedPausedGoal = false;
+        if (!waitingForResumedGoal && (goal?.status !== 'active' || (!cappedGoal && event.reason !== 'completed'))) complete(lastReason);
       };
       const off = session.onEvent(event => {
         try { handleEvent(event); } catch (error) { fail(error); }
@@ -362,6 +366,16 @@ export class Runtime {
       if (controller.signal.aborted) { abort(); return; }
       void Promise.resolve().then(() => {
         controller.signal.throwIfAborted();
+        if (dispatch === 'resume-goal') {
+          if (initialGoal?.status === 'active') { finish('completed'); return; }
+          return session.resumeGoal({ continueIfPaused: true, continueIfBlocked: true }).then(async snapshot => {
+            if (controller.signal.aborted && snapshot.status === 'active' && primaryTurn === undefined) {
+              await session.pauseGoal().catch(() => undefined);
+              return;
+            }
+            if (snapshot.status !== 'active' && primaryTurn === undefined) finish('completed');
+          });
+        }
         return dispatch ? dispatch(session, promptId, controller.signal) : session.prompt(prompt, { promptId, signal: controller.signal });
       }).catch(fail);
     });

@@ -824,7 +824,7 @@ test('real PTY: promotes a queued goal after the current goal completes', { time
   const result = await terminal(f, [
     { wait: 'Trust ', send: 'yes\r' },
     { wait: 'Idle', send: '/goal SCENARIO goal-pause\r' },
-    { wait: 'Working', send: '/goal next follow-up objective\r' },
+    { wait: 'Goal fixture is waiting.', send: '/goal next follow-up objective\r' },
     { wait: 'Upcoming goal queued:', send: '/goal pause\r' },
     { wait: 'Goal paused.', send: '/goal resume\r' },
     { wait: 'Starting upcoming goal: follow-up objective', send: '/goal pause\r' },
@@ -937,12 +937,58 @@ test('real PTY: resumes a paused goal and follows it to completion', { timeout: 
   const result = await terminal(f, [
     { wait: 'Trust ', send: 'yes\r' },
     { wait: 'Idle', send: '/goal SCENARIO goal-pause\r' },
-    { wait: 'Working', send: '/goal pause\r' },
+    { wait: 'Goal fixture is waiting.', send: '/goal pause\r' },
     { wait: 'Goal paused.', send: '/goal resume\r' },
     { wait: 'Resumed goal finished.', send: '/quit\r' },
   ]);
   assert.equal(result.code, 0, result.output);
+  assert.doesNotMatch(JSON.stringify(f.requests), /Resume the active goal\./);
   assert.ok(result.terminalRestored);
+});
+
+test('real PTY: activates a paused goal during an existing model turn', { timeout: 45000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const paused = await terminal(f, [
+    { wait: 'Trust ', send: 'yes\r' },
+    { wait: 'Idle', send: '/goal SCENARIO goal-pause\r' },
+    { wait: 'Goal fixture is waiting.', send: '/goal pause\r' },
+    { wait: 'Goal paused.', send: '/quit\r' },
+  ]);
+  assert.equal(paused.code, 0, paused.output);
+  const result = await terminal(f, [
+    { wait: 'Idle', send: 'SCENARIO goal-resume-live\r' },
+    { wait: 'Existing model turn is still running.', send: '/goal resume\r' },
+    { wait: 'Status: active' },
+    { wait: 'Resumed goal finished.' },
+    { wait: 'Idle', send: '/quit\r' },
+  ], ['--continue']);
+  assert.equal(result.code, 0, result.output);
+  assert.doesNotMatch(result.output, /Queued \(\d+\): \/goal resume/);
+  assert.doesNotMatch(JSON.stringify(f.requests), /Resume the active goal\./);
+});
+
+test('real PTY: resumes a goal after the foreground shell and before queued input', { timeout: 30000 }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const send = text => `\x1b[200~${text}\x1b[201~\r`;
+  const result = await terminal(f, [
+    { wait: 'Trust ', send: 'yes\r' },
+    { wait: 'Idle', send: send('/goal SCENARIO goal-pause') },
+    { wait: 'Goal fixture is waiting.', send: send('/goal pause') },
+    { wait: 'Goal paused.', send: send('!sleep 3 && printf goal-shell-done') },
+    { wait: 'Running: sleep', send: send('after resumed goal') },
+    { wait: 'Queued (1): after resumed goal', send: send('/goal resume') },
+    { wait: 'Goal resume requested after the shell command.' },
+    { wait: 'Shell command completed.' },
+    { wait: 'Continuing goal…' },
+    { wait: 'Resumed goal finished.' },
+    { wait: '❯ after resumed goal' },
+    { wait: 'Idle', send: '/quit\r' },
+  ]);
+  assert.equal(result.code, 0, result.output);
+  const requests = f.requests.map(request => JSON.stringify(request.messages));
+  const resumeIndex = requests.findIndex(request => request.includes('Continue working toward the active goal.'));
+  const queuedIndex = requests.findIndex(request => request.includes('after resumed goal'));
+  assert.ok(resumeIndex >= 0 && queuedIndex > resumeIndex, result.output);
 });
 
 test('real PTY: undo withdraws context and restores the prompt as a draft', { timeout: 30000 }, async t => {
