@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { cli, fixture, testRuntime } from './fixture.mjs';
+import { cli, fixture, installEchoMcp, testRuntime } from './fixture.mjs';
 
 // Exercise the built CLI across the actual stdio boundary without credentials,
 // browser interaction, or any connection to OpenAI.
@@ -42,6 +42,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     case 'thread/start':
       if (!params.ephemeral || params.sandbox !== 'read-only' || params.environments.length) process.exit(3);
       tools = params.dynamicTools;
+      if (tools.some(t => t.name.startsWith('mcp__')) || fs.existsSync(home + '/reserved')) {
+        return send({ id, error: { code: -32600, message: 'dynamic tool name is reserved: private-test-value' } });
+      }
       return reply({ thread: { id: 'th' }, modelProvider: params.modelProvider, model: params.model });
     case 'thread/inject_items': history = params.items; return reply({});
     case 'turn/start': {
@@ -50,7 +53,13 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
       if (JSON.stringify(params.input).includes('Read the fixture') && tools.some(tool => tool.name === 'Read')) {
         return send({ method: 'item/tool/call', id: 99, params: { ...ids, tool: 'Read', arguments: { path: 'input.txt' }, callId: 'call_1' } });
       }
-      const text = history.some(item => item.type === 'function_call_output' && JSON.stringify(item).includes('hello fixture')) ? 'Saw tool output' : 'Hello ChatGPT';
+      const echo = tools.find(t => t.name === 'ext__mac-control__echo');
+      if (echo && JSON.stringify(params.input).includes('Echo the fixture') && !history.length) {
+        return send({ method: 'item/tool/call', id: 99, params: { ...ids, tool: echo.name, arguments: { text: 'roundtrip' }, callId: 'call_echo' } });
+      }
+      const replayedEcho = echo && history.some(item => item.type === 'function_call' && item.name === echo.name && item.call_id === 'call_echo')
+        && history.some(item => item.type === 'function_call_output' && item.call_id === 'call_echo' && JSON.stringify(item).includes('MCP_REPLY_roundtrip'));
+      const text = replayedEcho ? 'Saw MCP output' : history.some(item => item.type === 'function_call_output' && JSON.stringify(item).includes('hello fixture')) ? 'Saw tool output' : 'Hello ChatGPT';
       event('item/agentMessage/delta', { ...ids, itemId: 'msg', delta: text });
       event('item/completed', { ...ids, item: { type: 'agentMessage', id: 'msg', text } });
       return event('turn/completed', { threadId: 'th', turn: { id: 'turn', status: 'completed' } });
@@ -134,4 +143,30 @@ test('browser sign-in and explicit sign-out keep the saved alias separate from c
   const config = await readFile(join(f.home, 'config.toml'), 'utf8');
   assert.match(config, /default_model = "gpt-new"/);
   assert.doesNotMatch(config, /authorize|EXAMPLE|never-forward/);
+});
+
+test('ChatGPT translates reserved MCP names for registration, dispatch and replay', options, async t => {
+  const f = await withCodex(t);
+  await installEchoMcp(f, 'mac-control');
+  await writeFile(join(f.dir, 'signed'), 'yes');
+  await writeFile(join(f.home, 'config.toml'), `
+default_model = "gpt-6-luna-2"
+[providers.chatgpt]
+type = "chatgpt"
+[models.gpt-6-luna-2]
+provider = "chatgpt"
+model = "gpt-6-luna"
+max_context_size = 64000
+`);
+  const answer = await f.run(['--trust', '--yolo', '-p', 'Echo the fixture', '--json']);
+  assert.equal(answer.code, 0, answer.stderr);
+  assert.match(answer.stdout, /mcp__mac-control__echo/);
+  assert.match(answer.stdout, /Saw MCP output/);
+  assert.doesNotMatch(answer.stdout, /ext__mac-control__echo/);
+
+  await writeFile(join(f.dir, 'reserved'), 'yes');
+  const rejected = await f.run(['--trust', '-p', 'hi', '--json']);
+  assert.notEqual(rejected.code, 0);
+  assert.match(rejected.stdout + rejected.stderr, /reserved tool name/);
+  assert.doesNotMatch(rejected.stdout + rejected.stderr, /private-test-value/);
 });

@@ -24,4 +24,8 @@ The [Codex client](../packages/agent-core-v2/src/llm-adapter/provider/codex-clie
 
 The [request adapter](../packages/agent-core-v2/src/llm-adapter/provider/codex-requester.ts) starts a temporary read-only thread for each inference step and supplies the conversation history. It streams assistant text and returns one dynamic tool call at a time to CoderAI's normal permission checks. Replaying history and restarting Codex add latency and can consume more plan allowance. Usage events can be incomplete when a tool call precedes the final usage report. Treat the account's usage page as authoritative. The integration requires a recent CLI with experimental dynamic tools and thread history injection. Compatible versions can change.
 
+Codex reserves the `mcp__` prefix for its own tools. Sending CoderAI's MCP names directly caused Codex to reject `thread/start` even for a greeting. The adapter assigns temporary names for registration and conversation history, then restores the original names for CoderAI's tool dispatch and permission checks. Only tools offered on the current request can be called.
+
+OpenAI's [Sign in with ChatGPT DevKit](https://github.com/openai/sign-in-with-chatgpt-devkit) documents a separate integration for eligible local apps. With explicit plan sharing permission, these apps can call the Responses API directly. The Codex sign-in in this version does not grant that permission.
+
 The automated tests use a simulated Codex server and local HTTP services. They cover the terminal wizard, paginated discovery, credential separation, tool handoff, streaming, failure handling and alias preservation. They do not establish a particular account's entitlements or verify a live bill.

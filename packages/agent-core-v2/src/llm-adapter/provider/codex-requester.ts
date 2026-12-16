@@ -18,6 +18,24 @@ interface EventParams {
   arguments?: unknown;
 }
 
+// Codex reserves mcp and mcp__* for servers it manages itself. Allocate
+// aliases across the active tools and replayed calls, including removed tools.
+function codexToolAliases(names: Set<string>) {
+  const aliases = new Map<string, string>();
+  for (const name of [...names]) {
+    if (name !== 'mcp' && !name.startsWith('mcp__')) continue;
+    const base = 'ext' + name.slice(3);
+    let alias = base;
+    for (let index = 1; names.has(alias); index++) {
+      const suffix = '_' + index;
+      alias = base.slice(0, 64 - suffix.length) + suffix;
+    }
+    names.add(alias);
+    aliases.set(name, alias);
+  }
+  return aliases;
+}
+
 // Reuse the Responses encoder and decoder, but keep execution and permissions in
 // CoderAI. Each inference step replays its history into a fresh ephemeral thread.
 async function* stream(request: OpenAIResponsesRequest, signal: AbortSignal): AsyncGenerator<OpenAIResponsesRawChunk> {
@@ -38,6 +56,16 @@ async function* stream(request: OpenAIResponsesRequest, signal: AbortSignal): As
   const dynamicTools = (tools ?? []).flatMap(tool => tool.type === 'function' ? [{
     type: 'function', name: tool.name, description: tool.description ?? '', inputSchema: tool.parameters,
   }] : []);
+  const names = new Set(dynamicTools.map(tool => tool.name));
+  for (const item of history) if (item.type === 'function_call') names.add(item.name);
+  const aliases = codexToolAliases(names);
+  // Only advertised tools may be dispatched, even if history mentions others.
+  const hostNames = new Map<string, string>();
+  for (const tool of dynamicTools) {
+    const hostName = tool.name;
+    tool.name = aliases.get(hostName) ?? hostName;
+    hostNames.set(tool.name, hostName);
+  }
   const client = await openCodex(AbortSignal.any([signal, AbortSignal.timeout(600_000)]));
   try {
     await client.requireChatGPT();
@@ -50,7 +78,11 @@ async function* stream(request: OpenAIResponsesRequest, signal: AbortSignal): As
     });
     if (start.modelProvider !== 'openai' || start.model !== model) throw new Error('Codex did not select the requested OpenAI model. Refresh your model list.');
     const threadId = start.thread.id;
-    if (history.length) await client.call('thread/inject_items', { threadId, items: history });
+    if (history.length) {
+      const items = history.map(item => item.type === 'function_call'
+        ? { ...item, name: aliases.get(item.name) ?? item.name } : item);
+      await client.call('thread/inject_items', { threadId, items });
+    }
     const { turn } = await client.call<{ turn: { id: string } }>('turn/start', {
       threadId, input: prompt, effort: reasoning?.effort,
       outputSchema: text?.format?.type === 'json_schema' ? text.format.schema : undefined,
@@ -71,10 +103,11 @@ async function* stream(request: OpenAIResponsesRequest, signal: AbortSignal): As
         const total = data.tokenUsage.total;
         usage = { input_tokens: total.inputTokens, output_tokens: total.outputTokens, input_tokens_details: { cached_tokens: total.cachedInputTokens } };
       } else if (event.method === 'item/tool/call') {
-        if (!data.callId || !dynamicTools.some(tool => tool.name === data.tool)) throw new Error('Unknown tool requested by Codex.');
+        const name = data.tool && hostNames.get(data.tool);
+        if (!data.callId || !name) throw new Error('Unknown tool requested by Codex.');
         // End this step at the first tool call. The host executes it through
         // its normal approval flow and supplies the result on the next step.
-        const item = { type: 'function_call', call_id: data.callId, name: data.tool, arguments: JSON.stringify(data.arguments) };
+        const item = { type: 'function_call', call_id: data.callId, name, arguments: JSON.stringify(data.arguments) };
         yield { type: 'response.output_item.added', output_index: 0, item };
         yield { type: 'response.output_item.done', output_index: 0, item };
         break;

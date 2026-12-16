@@ -248,3 +248,22 @@ export async function fixture() {
   });
   return { root, home, cwd, env, requests, predictionAborts, run, server, cleanup: async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); } };
 }
+
+export async function installEchoMcp(f, name = 'fixture') {
+  const serverPath = join(f.root, 'mcp.cjs');
+  await writeFile(serverPath, `
+    const readline = require('node:readline');
+    readline.createInterface({ input: process.stdin }).on('line', line => {
+      const message = JSON.parse(line);
+      if (message.id === undefined) return;
+      let result;
+      if (message.method === 'initialize') result = { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
+      else if (message.method === 'tools/list') result = { tools: [{ name: 'echo', description: 'Echo text', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }] };
+      else if (message.method === 'tools/call') result = { content: [{ type: 'text', text: 'MCP_REPLY_' + message.params.arguments.text }] };
+      else result = {};
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) + '\\n');
+    });
+  `);
+  await mkdir(join(f.cwd, '.coderai'));
+  await writeFile(join(f.cwd, '.coderai', 'mcp.json'), JSON.stringify({ mcpServers: { [name]: { command: process.execPath, args: [serverPath] } } }));
+}

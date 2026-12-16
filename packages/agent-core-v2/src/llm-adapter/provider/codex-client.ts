@@ -59,7 +59,17 @@ export async function openCodex(signal: AbortSignal) {
       const message = await next();
       if (message.method && message.id !== undefined) throw new Error('Unexpected request from Codex app-server.');
       if (message.id !== id) continue;
-      if (message.error) throw new Error(`Codex ${method} failed. Check your account and Codex CLI version.`);
+      if (message.error) {
+        // Never echo arbitrary server errors, which can contain request data.
+        const { code, message: detail } = message.error as { code?: number; message?: string };
+        if (method === 'thread/start' && typeof detail === 'string' && detail.startsWith('dynamic tool name is reserved:')) {
+          throw new Error('Codex rejected a reserved tool name. Check the connected tools and update CoderAI.');
+        }
+        if (code === -32600 || code === -32602) {
+          throw new Error(`Codex rejected the ${method} request (${code}). Check CoderAI and Codex CLI compatibility.`);
+        }
+        throw new Error(`Codex ${method} failed. Check your account and Codex CLI version.`);
+      }
       return message.result as T;
     }
   }

@@ -69,7 +69,7 @@ Run `coderai --setup` or use `/setup` in a conversation. The dashboard shows the
 | ChatGPT | **Connect ChatGPT** | Your account's Codex allowance, subject to plan limits and any additional credits |
 | OpenAI API | **Add a provider → OpenAI API** | Separate API billing using an API key |
 
-A ChatGPT subscription does not include general OpenAI API credit. See [Codex plan usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) and [OpenAI billing](https://help.openai.com/en/articles/9039756-billing-settings-in-chatgpt-vs-platform).
+Platform API keys use separate billing. OpenAI also offers [Sign in with ChatGPT](https://github.com/openai/sign-in-with-chatgpt-devkit) for eligible apps to make Responses API calls with the user’s permission and plan allowance. CoderAI’s current **Connect ChatGPT** option uses Codex and does not request that separate permission. See [Codex plan usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) and [OpenAI billing](https://help.openai.com/en/articles/9039756-billing-settings-in-chatgpt-vs-platform).
 
 1. For ChatGPT, install a current [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) on your PATH, for example with `npm install -g @openai/codex`. This optional dependency is separate from the CoderAI executable.
 2. Choose **Connect ChatGPT**. Open the displayed link on the same machine, or choose **Use a device code** for SSH if your account permits it. Keep the code private.
