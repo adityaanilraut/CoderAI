@@ -433,6 +433,7 @@ function toMcpTunables(section: McpSection | undefined): McpTunables {
   return {
     startupTimeoutMs: section?.startupTimeoutMs,
     toolTimeoutMs: section?.toolTimeoutMs,
+    maxStdioMessageBytes: section?.maxStdioMessageBytes,
     defaultDeferred: section?.defaultDeferred,
     reconnectInitialDelayMs: section?.reconnectInitialDelayMs,
     reconnectMaxDelayMs: section?.reconnectMaxDelayMs,

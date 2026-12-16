@@ -206,6 +206,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
       resolveDefaults: () => ({
         startupTimeoutMs: section?.startupTimeoutMs,
         toolTimeoutMs: section?.toolTimeoutMs,
+        maxStdioMessageBytes: section?.maxStdioMessageBytes,
       }),
     });
     try {

@@ -1,9 +1,13 @@
+import { constants as bufferConstants } from 'node:buffer';
+
 import { z } from 'zod';
 
 const StringRecordSchema = z.record(z.string(), z.string());
 
 export const MAX_MCP_TIMEOUT_MS = 2_147_483_647;
 export const McpTimeoutMsSchema = z.number().int().min(1).max(MAX_MCP_TIMEOUT_MS);
+export const MAX_STDIO_MESSAGE_BYTES = bufferConstants.MAX_STRING_LENGTH;
+export const McpStdioMessageBytesSchema = z.number().int().min(1).max(MAX_STDIO_MESSAGE_BYTES);
 
 const McpServerCommonFields = {
   enabled: z.boolean().optional(),

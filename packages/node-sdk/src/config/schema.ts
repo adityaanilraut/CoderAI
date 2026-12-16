@@ -1,4 +1,5 @@
 import { parsePattern } from '@coderai/agent-core-v2/agent/permissionRules/matchesRule';
+import { McpStdioMessageBytesSchema } from '@coderai/agent-core-v2/mcpCore/config-schema';
 import { EnvironmentsSectionSchema } from '@coderai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import { z } from 'zod';
 
@@ -188,6 +189,7 @@ const McpTimeoutMsSchema = z.number().int().min(1).max(MAX_MCP_TIMEOUT_MS);
 export const McpConfigSchema = z.object({
   startupTimeoutMs: McpTimeoutMsSchema.optional(),
   toolTimeoutMs: McpTimeoutMsSchema.optional(),
+  maxStdioMessageBytes: McpStdioMessageBytesSchema.optional(),
   reconnectInitialDelayMs: McpTimeoutMsSchema.optional(),
   reconnectMaxDelayMs: McpTimeoutMsSchema.optional(),
 });

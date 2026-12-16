@@ -16,6 +16,7 @@ export type McpServersChangeEvent = McpServersChange & IWaitUntil;
 export interface McpTunables {
   readonly startupTimeoutMs?: number;
   readonly toolTimeoutMs?: number;
+  readonly maxStdioMessageBytes?: number;
   readonly defaultDeferred?: boolean;
   readonly reconnectInitialDelayMs?: number;
   readonly reconnectMaxDelayMs?: number;
