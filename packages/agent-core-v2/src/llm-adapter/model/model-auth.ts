@@ -31,6 +31,14 @@ export function resolveModelAuthMaterial(args: {
   readonly provider: ProviderConfig | undefined;
   readonly providerName: string;
 }): ResolvedModelAuthMaterial {
+  if (args.provider?.type === 'chatgpt') {
+    if (args.provider.apiKey || args.provider.apiKeyEnv || args.provider.baseUrl || args.provider.oauth ||
+        args.model.apiKey || args.model.baseUrl || args.model.oauth ||
+        (args.model.protocol && args.model.protocol !== 'openai_responses')) {
+      throw new Error2(CONFIG_INVALID_ERROR_CODE, 'ChatGPT requires Codex sign-in without a custom endpoint, protocol or API key.');
+    }
+    return {};
+  }
   const modelApiKey = nonEmpty(args.model.apiKey);
   const registry = readCustomRegistrySource(args.provider);
   const credentialError = () => new Error2(

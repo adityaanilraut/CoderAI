@@ -2,7 +2,7 @@ import type { BackgroundTaskInfo } from '@coderai/sdk';
 import { isDetachableTask } from './display.js';
 import { showPlugins } from './plugins.js';
 import { unifiedDiff } from './diff.js';
-import { doctor } from '../config-commands.js';
+import { doctor, refreshProviders } from '../config-commands.js';
 import { showExperiments } from './experiments.js';
 import { showSettings } from './settings.js';
 import { saveTuiConfig } from './config.js';
@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { listThemes, setTheme, themeCheckpoint } from './theme.js';
 import { exportMarkdown } from '../session-export.js';
-import { chooseModel, configureModels } from './model-picker.js';
+import { chooseModel, chooseSecondaryAlias, configureModels } from './model-picker.js';
 import { browseSessions } from './session-picker.js';
 import { groupedHelp } from './help.js';
 import { authenticateMcp } from './mcp-auth.js';
@@ -49,7 +49,7 @@ export const help = `/help                         Show commands and keyboard sh
 /hooks                        List configured hooks
 /doctor                       Check local configuration and dependencies
 /setup                        Add providers and models with guided setup
-/provider [refresh]           Manage providers or refresh registry models
+/provider [refresh]           Manage providers or refresh model lists
 /permissions [manual|yolo|auto] Inspect or change approvals
 /permission                   Choose approval mode
 /yolo [on|off|status]         Toggle automatic approval
@@ -117,10 +117,8 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
     case '/provider': {
       if (!argument) { await configureModels(runtime, view); view.message('Setup closed. Configuration refreshed.'); }
       else if (argument === 'refresh') {
-        const result = await runtime.harness.refreshProviderModels();
-        await session.reloadSession(); view.onSessionReloaded?.();
-        view.message(result.changed.map(item => `${item.provider_id}: +${item.added} / -${item.removed} models`).join('\n') || 'No model changes.');
-        if (result.failed.length) view.notice(`Refresh failed for: ${result.failed.map(item => item.provider).join(', ')}.`);
+        try { await refreshProviders(runtime, message => view.message(message.trimEnd())); }
+        finally { await session.reloadSession(); view.onSessionReloaded?.(); }
       } else throw new Error('Usage: /provider [refresh]');
       break;
     }
@@ -149,11 +147,10 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
     case '/reload-tui': await view.reloadPreferences(); view.message('TUI preferences reloaded.'); break;
     case '/experiments': case '/experimental': await showExperiments(runtime, view); break;
     case '/secondary-model': case '/subagent-model': {
+      const selected = argument || await chooseSecondaryAlias(runtime, view);
+      if (!selected) break;
       const config = await runtime.harness.getConfig({ reload: true });
       const models = Object.entries(config.models ?? {}).filter(([alias]) => !alias.startsWith('__'));
-      const current = config.secondaryModel?.defaultModel ?? config.secondaryModel?.model;
-      const selected = argument || await view.chooseSearchable('Default subagent model', models.map(([alias, model]) => ({ value: alias, label: `${alias}${alias === current ? ' (current)' : ''}`, description: `${model.provider} · ${model.model}` })));
-      if (!selected) { if (!models.length) view.message('No saved models available. Use /setup.'); break; }
       if (!models.some(([alias]) => alias === selected)) throw new Error(`Unknown saved model alias: ${selected}`);
       await runtime.validateModel(selected);
       const pool = config.secondaryModel?.models;

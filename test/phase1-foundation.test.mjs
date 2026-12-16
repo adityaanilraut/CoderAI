@@ -226,7 +226,7 @@ async function turn(session, input) {
 }
 
 test('SDK custom tools execute, replace, fail, reload and unregister with session isolation', { timeout: 45000 }, async t => {
-  const f = await fixture(); t.after(f.cleanup);
+  const f = await fixture();
   f.server.removeAllListeners('request');
   f.server.on('request', async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
@@ -239,7 +239,10 @@ test('SDK custom tools execute, replace, fail, reload and unregister with sessio
     res.end(`data: ${JSON.stringify({ id: 'sdk', choices: [{ index: 0, delta, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ id: 'sdk', choices: [{ index: 0, delta: {}, finish_reason: call ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`);
   });
   const harness = api.createCoderaiHarness({ homeDir: f.home, configPath: join(f.home, 'config.toml'), identity: { productName: 'coderai-test', version: '0.1.0', platform: 'kimi_code_cli' } });
-  t.after(() => harness.close());
+  // Session shutdown can still flush journal records after turn.ended.
+  t.after(async () => {
+    try { await harness.close(); } finally { await f.cleanup(); }
+  });
   await harness.setConfig({
     providers: { local: { type: 'openai', baseUrl: f.env.CODERAI_MODEL_BASE_URL, apiKey: 'test' } },
     models: { local: { provider: 'local', model: 'test', maxContextSize: 100000, capabilities: ['audio_in'] } }, defaultModel: 'local',

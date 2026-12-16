@@ -60,11 +60,31 @@ The standalone workflow builds and tests the executable from each release ZIP on
 
 ## Authentication and models
 
-No Kimi account or browser login is required. Configure your chosen provider's API key and model. The old `coderai login` command now only prints local setup guidance; it makes no authentication requests.
+Run `coderai --setup` or use `/setup` in a conversation. The dashboard shows the next step, saved models and default. Use **↑/↓** to move, **Enter** to select, type to search, **Esc** to go back and **Ctrl+C** to exit. Menus also accept a number followed by Enter.
 
-Run `coderai --setup` in a terminal for a guided provider and model setup. Use **↑/↓** to move, **Enter** to select, type to search, **Esc** to go back, and **Ctrl+C** to exit. Menus also accept a number followed by Enter. The dashboard shows your providers, model count, and current default. Presets are available for OpenAI, Anthropic, DeepSeek, Google, and Meta-compatible services; custom providers have an API protocol selector. Meta models require an endpoint from a compatible hosting provider.
+### Choose how to pay for OpenAI usage
 
-After saving a provider, choose **Select and add a model now**, then browse the provider's live model list or enter a model ID manually. Discovery uses the saved credentials to request model metadata; it does not generate a completion. Context limits and capabilities are prefilled when supplied by the provider; confirm them or enter the provider's documented values. Context limits accept whole token counts, `128k`, or `1m`. Capabilities use toggles. Providers without models appear in **Choose default model** with an option to finish their setup, so a newly added provider does not disappear from selection.
+| Connection | How to connect | What you use |
+| --- | --- | --- |
+| ChatGPT | **Connect ChatGPT** | Your account's Codex allowance, subject to plan limits and any additional credits |
+| OpenAI API | **Add a provider → OpenAI API** | Separate API billing using an API key |
+
+A ChatGPT subscription does not include general OpenAI API credit. See [Codex plan usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) and [OpenAI billing](https://help.openai.com/en/articles/9039756-billing-settings-in-chatgpt-vs-platform).
+
+1. For ChatGPT, install a current [OpenAI Codex CLI](https://developers.openai.com/codex/cli/) on your PATH, for example with `npm install -g @openai/codex`. This optional dependency is separate from the CoderAI executable.
+2. Choose **Connect ChatGPT**. Open the displayed link on the same machine, or choose **Use a device code** for SSH if your account permits it. Keep the code private.
+3. Select a model and choose **Save and use as default**. Codex supplies the available IDs and input capabilities. If it omits the context window, CoderAI suggests an editable 64,000-token budget for compaction. This estimate can differ from the model limit.
+4. In an existing conversation use `/model` to change the active model. A saved default applies to new conversations. Check for `CODERAI_MODEL_NAME` or `KIMI_MODEL_NAME` overrides, which take precedence over defaults and can select an API-billed provider.
+
+Codex handles authentication under `$CODERAI_HOME/codex` (normally `~/.coderai/codex`). This requires a separate sign-in from your usual Codex CLI. CoderAI stores the provider and aliases in `config.toml` and never copies the account tokens there. Use **Manage providers → chatgpt → Sign out of ChatGPT** to sign out. Removing a provider only removes its configuration and aliases. ChatGPT mode requires a ChatGPT-authenticated session for each request. It cannot fall back to an API key.
+
+### Model discovery
+
+`coderai models list` shows saved aliases and checks supported connections for other available models. Use `coderai models list --saved` for an offline listing. The `/model` picker refreshes the selected provider on every visit. `/secondary-model` and the setup default picker also check for new options. Selecting a live entry prompts you to save it. Browsing reads metadata, preserves existing aliases and never sends a completion. A saved model can still appear after a provider stops listing it. Check provider access if it fails.
+
+For key-based services choose **Add a provider**, then **Select and add a model now**. Browse provider models or enter an ID manually. New OpenAI connections use Responses on the official endpoint. The OpenAI preset uses Chat Completions for a replacement host. Select **Custom provider** to set the protocol explicitly. Confirm reported context limits and capabilities or enter the provider's documented values. Context limits accept whole token counts, `128k` or `1m`. Bedrock and Vertex AI use manual IDs.
+
+See the [setup and model review](docs/model-setup-review.md) for the previous behavior, refresh coverage and limitations.
 
 API key entry is hidden. Setup can save the key in the local configuration file (unencrypted) or save an environment variable name instead. If you choose an environment variable, set it before browsing models or starting CoderAI; manual model entry remains available. Invalid fields can be corrected in place. Esc cancels an unfinished step while completed provider/model saves remain. Existing entries are preserved, and new aliases receive unique name suggestions. Model environment overrides still take precedence over the saved default.
 
@@ -79,7 +99,7 @@ export CODERAI_MODEL_BASE_URL='https://YOUR_PROVIDER/v1'
 coderai -p 'Explain this project'
 ```
 
-Avoid putting actual keys into source files or shell history; load them from your preferred secret manager. Compatible retained provider types are `kimi`, `openai`, `openai_responses`, `anthropic`, `google-genai`, and `vertexai`. Provider-specific services and model capabilities still depend on the provider. Deterministic tests cover Kimi and OpenAI tool paths and text streaming for Anthropic, Google GenAI and OpenAI Responses.
+Avoid putting actual keys into source files or shell history; load them from your preferred secret manager. Provider types include `chatgpt`, `kimi`, `openai`, `openai_responses`, `anthropic`, `google-genai`, `bedrock` and `vertexai`. Provider-specific services and model capabilities still depend on the provider. Deterministic tests cover Kimi and OpenAI tool paths and text streaming for Anthropic, Google GenAI and OpenAI Responses.
 
 Alternatively create **`~/.coderai/config.toml`**:
 
@@ -142,7 +162,7 @@ The approval window shows the action and a scrollable preview. Use ↑/↓ and E
 | `/new` | Create a saved conversation |
 | `/sessions`, `/resume`, `/resume ID`, `/resume latest` | List or reopen conversations; `/resume` opens a picker |
 | `/title [TITLE]`, `/status` | Show or change the title; inspect session status |
-| `/model`, `/model ALIAS` | Choose or select a configured model |
+| `/model`, `/model ALIAS` | Browse live models or select a saved alias |
 | `/setup` | Add providers and models with guided setup, then return to the conversation |
 | `/yolo [on\|off\|status]` | Toggle, enable, disable, or inspect YOLO automatic approval |
 | `/permission` | Choose approval mode for this session, optionally saving it as the default for new sessions |
@@ -246,7 +266,7 @@ CLI / pi-tui presentation
   → model providers and host file/process APIs
 ```
 
-The CLI never calls a provider directly. The retained agent cycle, validated tool results, retry logic, steering, context management, compaction, cancellation and persistence remain intact. The CLI adds terminal presentation, headless output, configuration validation and session ownership locks.
+The engine handles inference. Setup and model pickers can request provider metadata directly. The retained agent cycle, validated tool results, retry logic, steering, context management, compaction, cancellation and persistence remain intact. The CLI adds terminal presentation, headless output, configuration validation and session ownership locks.
 
 Retained packages include `node-sdk`, `agent-core-v2`, `core`, `klient` (memory facade), `oauth`, `minidb` (persistence and its packaged text-index worker), `session-import`, `tree-sitter-bash`, and `pi-tui`. Workspace packages use the `@coderai` scope. Serialized engine identifiers retain upstream names for compatibility, and the SDK retains aliases for its original harness exports. The host is a focused replacement for `apps/kimi-code` and reuses pi-tui's editor, Markdown rendering, terminal lifecycle, and input patterns.
 
@@ -267,7 +287,7 @@ Tests run real engine/provider adapters against a local deterministic test endpo
 
 Known limits: live-provider inference requires credentials and is not covered by the deterministic suite. Provider tool/media paths beyond Kimi and OpenAI and remote MCP authentication have not all been exercised end to end. Inline previews depend on terminal and format support, as described above. Automatic updates and remote application integrations are outside this terminal host. Background commands stop when CoderAI exits; detached process retention and live reattachment are not supported by this host. Windows CI runs portable headless checks. Automated PTY coverage runs on Linux and macOS. Standalone checks run on each release build host.
 
-Provider configuration can be managed with CLI commands, edited in TOML, or supplied by environment variables; there is no interactive OAuth provider manager. The JSON event stream is CoderAI's own format, not Kimi's `stream-json` protocol. Task output is text-based. Prompts submitted during a turn wait in the queue; `/btw` runs in a separate agent in the current session; task browsing, output viewing, and stopping tasks remain available immediately. Use `/attach PATH` or clipboard paste to stage media for the next interactive prompt; `/attach list`, `/attach clear`, and `/attach remove NUMBER` manage staged files. Use `coderai providers`, `coderai models`, `coderai mcp`, `coderai permission-default`, and `coderai doctor` for local configuration and diagnostics; other settings can be edited in TOML. Imported session context is a textual conversion and may omit unsupported source events. Use `--wait-background` in headless mode to wait for background tasks for up to five minutes; completion does not start another model turn.
+Manage providers in setup, with CLI commands, in TOML or through environment variables. ChatGPT uses the interactive Codex sign-in flow. The JSON event stream is CoderAI's own format, not Kimi's `stream-json` protocol. Task output is text-based. Prompts submitted during a turn wait in the queue; `/btw` runs in a separate agent in the current session; task browsing, output viewing, and stopping tasks remain available immediately. Use `/attach PATH` or clipboard paste to stage media for the next interactive prompt; `/attach list`, `/attach clear`, and `/attach remove NUMBER` manage staged files. Use `coderai providers`, `coderai models`, `coderai mcp`, `coderai permission-default`, and `coderai doctor` for local configuration and diagnostics; other settings can be edited in TOML. Imported session context is a textual conversion and may omit unsupported source events. Use `--wait-background` in headless mode to wait for background tasks for up to five minutes; completion does not start another model turn.
 
 ## License
 
@@ -284,7 +304,7 @@ coderai providers import https://example.test/api.json REGISTRY_API_KEY
 coderai providers refresh
 ```
 
-`/provider` opens setup; `/provider refresh` refreshes registry models. `/usage` includes token totals by model. `doctor` explicitly reports that provider connectivity is not tested.
+`/provider` opens setup. `/provider refresh` applies registry updates and checks live provider model lists. `/usage` includes token totals by model. `doctor` explicitly reports that provider connectivity is not tested.
 
 `REGISTRY_API_KEY` in the example names the environment variable used for catalog requests. Catalog import and refresh allow up to 30 seconds and 8 MiB per response. Configure a separate inference credential for each provider that requires one. After upgrading from a version that reused the registry key for inference, reimport the registry with its variable name and configure the provider credential in setup.
 

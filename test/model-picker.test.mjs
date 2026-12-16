@@ -66,3 +66,53 @@ test('model picker shows video, audio and dynamic tool capability badges', async
   await chooseModel(f.runtime, f.view);
   assert.match(f.choices[1].items[0].description, /Video.*Audio.*Tool Select/);
 });
+
+test('each visit discovers fresh IDs and only a confirmed selection creates an alias', async t => {
+  const { createServer } = await import('node:http');
+  let requests = 0;
+  const server = createServer((req, res) => {
+    assert.equal(req.url, '/v1/models');
+    assert.equal(req.headers.authorization, 'Bearer example-only');
+    res.end(JSON.stringify({ data: [{ id: 'existing' }, { id: 'new.' + ++requests, context_window: 120000, input_modalities: ['image'] }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const f = setup(['api', '\0back', 'api', '\0live:0']);
+  const config = {
+    providers: { api: { type: 'openai_responses', apiKey: 'example-only', baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1' } },
+    models: { 'new-2': { provider: 'api', model: 'existing', maxContextSize: 10000 } }, defaultModel: 'new-2',
+  };
+  let writes = 0, reloads = 0;
+  f.runtime.harness.getConfig = async () => config;
+  f.runtime.harness.setConfig = async patch => { writes++; Object.assign(config.models, patch.models); };
+  f.runtime.session.reloadSession = async () => { reloads++; };
+  f.view.ask = async (question, status, value) => {
+    assert.equal(writes, 0);
+    assert.equal(value, '120000');
+    return '100k';
+  };
+  await chooseModel(f.runtime, f.view);
+  assert.equal(requests, 2);
+  assert.equal(f.choices[1].items[1].label, 'new.1');
+  assert.equal(f.choices[3].items[1].label, 'new.2');
+  assert.equal(writes, 1);
+  assert.equal(reloads, 1);
+  assert.deepEqual(f.selected, ['new-2-2']);
+  assert.deepEqual(config.models['new-2-2'], { provider: 'api', model: 'new.2', capabilities: ['image_in'], maxContextSize: 100000 });
+  assert.equal(config.defaultModel, 'new-2');
+});
+
+test('subagent picker keeps saved aliases available when discovery fails', async () => {
+  const { chooseSecondaryAlias } = await import('../apps/coderai/src/tui/model-picker.ts');
+  const f = setup(['fast']);
+  const warnings = [];
+  f.view.notice = message => warnings.push(message);
+  f.runtime.harness.getConfig = async () => ({
+    providers: { api: { type: 'openai', baseUrl: 'https://example.test', apiKeyEnv: 'CODERAI_UNUSED_SUBAGENT_KEY_902' } },
+    models: { fast: { model: 'saved', provider: 'api' } },
+  });
+  assert.equal(await chooseSecondaryAlias(f.runtime, f.view), 'fast');
+  assert.match(warnings[0], /CODERAI_UNUSED_SUBAGENT_KEY_902/);
+  assert.equal(f.choices[0].title, 'Default subagent model');
+  assert.deepEqual(f.selected, []);
+});

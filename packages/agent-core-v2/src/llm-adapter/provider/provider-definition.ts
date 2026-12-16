@@ -19,6 +19,7 @@ import type { ModelCapability } from '@coderai/core/llm/request';
 import type { LlmRequester } from '@coderai/core/llm/requester';
 
 import type { Protocol, ProtocolProviderOptions } from '../protocol/protocol';
+import { codexRequester } from './codex-requester';
 import type { ModelSource, ProviderConfig } from './provider';
 
 export interface ProviderDefinition<N extends Protocol = Protocol> {
@@ -140,6 +141,13 @@ registerProviderDefinition({
   id: 'openai',
   baseProtocol: 'openai',
   endpoint: openAIEndpoint,
+});
+
+registerProviderDefinition({
+  id: 'chatgpt',
+  baseProtocol: 'openai_responses',
+  requester: codexRequester,
+  capability: () => ({ tool_use: true }),
 });
 
 registerProviderDefinition({

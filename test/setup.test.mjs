@@ -33,6 +33,7 @@ const noDiscovery = async () => { throw new Error('Discovery should not run for 
 test('setup guides provider creation through manual model selection and a default', async () => {
   const f = fixture(['1', '1', '', '', '2', '', '1', '2', 'example-model', 'coding', '100k', '4', '1', '', '0']);
   await runSetup(f.runtime, f.prompt, noDiscovery);
+  assert.equal(f.config.providers.openai.type, 'openai_responses');
   assert.equal(f.config.providers.openai.apiKeyEnv, 'OPENAI_API_KEY');
   assert.equal(f.config.providers.openai.baseUrl, 'https://api.openai.com/v1');
   assert.deepEqual(f.config.models.coding, { provider: 'openai', model: 'example-model', maxContextSize: 100000, capabilities: ['thinking'] });
@@ -236,4 +237,11 @@ test('real PTY: SIGTERM during hidden key entry restores input without saving th
     { wait: 'API key (input hidden)', signal: 'SIGTERM' },
   ]);
   assert.equal(result.code, 130, result.output); assert.ok(result.terminalRestored);
+});
+
+test('custom OpenAI-compatible hosts keep Chat Completions and a separate key', async () => {
+  const f = fixture(['1', '1', '', 'https://gateway.example/v1', '2', '', '2', '0']);
+  await runSetup(f.runtime, f.prompt, noDiscovery);
+  assert.equal(f.config.providers.openai.type, 'openai');
+  assert.equal(f.config.providers.openai.apiKeyEnv, 'OPENAI_COMPAT_API_KEY');
 });

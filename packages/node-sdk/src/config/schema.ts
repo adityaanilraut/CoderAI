@@ -34,6 +34,7 @@ export const ProviderTypeSchema = z.enum([
   'kimi',
   'google-genai',
   'openai_responses',
+  'chatgpt',
   'bedrock',
   'vertexai',
 ]);
@@ -51,6 +52,7 @@ export type OAuthRef = z.infer<typeof OAuthRefSchema>;
 const StringRecordSchema = z.record(z.string(), z.string());
 
 export const ProviderConfigSchema = z.object({
+  modelSource: z.enum(['static', 'discover', 'oauth-catalog']).optional(),
   type: ProviderTypeSchema,
   apiKey: z.string().optional(),
   apiKeyEnv: z.string().optional(),

@@ -1,4 +1,10 @@
+import { listChatGPTModels } from '@coderai/agent-core-v2/llm-adapter/provider/codex-client';
+import { fetchCustomRegistry, readCustomRegistrySource } from '@coderai/oauth';
 import type { ProviderConfig } from '@coderai/sdk';
+
+// Codex model/list exposes modalities and effort options but may omit window size.
+// This is an editable compaction budget, never a claim about the server limit.
+export const CHATGPT_CONTEXT_BUDGET = 64_000;
 
 export type DiscoveredModel = { id: string; name?: string; context?: number; capabilities: string[] };
 type RecordValue = Record<string, unknown>;
@@ -7,13 +13,39 @@ const positive = (value: unknown): number | undefined => typeof value === 'numbe
 
 /** Fetch metadata only. Never generate a completion or include a credential in diagnostics. */
 export async function discoverProviderModels(provider: ProviderConfig, signal?: AbortSignal): Promise<DiscoveredModel[]> {
+  if (provider.type === 'chatgpt') {
+    return (await listChatGPTModels(signal)).map(item => ({
+      id: item.model, name: item.displayName, context: positive(item.contextWindow),
+      capabilities: [
+        ...(item.inputModalities?.includes('image') ? ['image_in'] : []),
+        ...(item.supportedReasoningEfforts?.length ? ['thinking'] : []),
+      ],
+    }));
+  }
   if (provider.type === 'bedrock') throw new Error('Enter a Bedrock model or inference profile ID manually.');
   if (provider.type === 'vertexai') throw new Error('Vertex AI model discovery is unavailable. Enter a model ID manually.');
-  if (!provider.baseUrl) throw new Error('This provider has no base URL. Enter a model ID manually.');
+  const defaults: Record<string, string> = {
+    openai: 'https://api.openai.com/v1', openai_responses: 'https://api.openai.com/v1',
+    anthropic: 'https://api.anthropic.com', 'google-genai': 'https://generativelanguage.googleapis.com',
+  };
+  const urlEnv = provider.type === 'anthropic' ? 'ANTHROPIC_BASE_URL' : provider.type === 'google-genai' ? 'GOOGLE_GEMINI_BASE_URL' : 'OPENAI_BASE_URL';
+  if (provider.apiKey?.trim() && provider.apiKeyEnv?.trim()) throw new Error('Choose one API key source before discovering models.');
+  const baseUrl = provider.baseUrl || (defaults[provider.type] && (provider.env?.[urlEnv] || process.env[urlEnv] || defaults[provider.type]));
+  if (!baseUrl) throw new Error('This provider has no base URL. Enter a model ID manually.');
+  let base: URL;
+  try { base = new URL(baseUrl); } catch { throw new Error('Invalid provider endpoint.'); }
+  if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('Invalid provider endpoint.');
+  if (provider.oauth) throw new Error('Use the managed provider refresh for this account.');
   const standard: Record<string, string> = { openai: 'OPENAI_API_KEY', openai_responses: 'OPENAI_API_KEY', kimi: 'KIMI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', 'google-genai': 'GOOGLE_API_KEY' };
   const source = record(provider.source);
   const registry = source['kind'] === 'apiJson';
   const envName = provider.apiKeyEnv || (registry ? '' : standard[provider.type]) || '';
+  // A compatible wire protocol alone does not authorize sending the vendor's
+  // ambient key to an arbitrary third-party host during automatic refresh.
+  const official = defaults[provider.type] && new URL(defaults[provider.type]!).origin === base.origin;
+  if (!official && !provider.apiKey?.trim() && !provider.apiKeyEnv && !provider.env?.[envName]?.trim()) {
+    throw new Error('Configure an explicit key or key variable for this endpoint before discovery.');
+  }
   const key = provider.apiKey?.trim() || (provider.apiKeyEnv ? process.env[envName]?.trim() : provider.env?.[envName]?.trim() || process.env[envName]?.trim());
   if (registry) {
     const registryKeyEnv = typeof source['apiKeyEnv'] === 'string' ? source['apiKeyEnv'] : undefined;
@@ -25,9 +57,8 @@ export async function discoverProviderModels(provider: ProviderConfig, signal?: 
   if (!key) throw new Error(`Set ${envName || 'the provider API key'} before discovering models, or enter a model ID manually.`);
   const google = provider.type === 'google-genai';
   const anthropic = provider.type === 'anthropic';
-  const base = new URL(provider.baseUrl);
   base.pathname = base.pathname.replace(/\/$/, '') + (google && !/\/v1(?:beta|alpha)?$/.test(base.pathname.replace(/\/$/, '')) ? '/v1beta' : anthropic && !/\/v1$/.test(base.pathname.replace(/\/$/, '')) ? '/v1' : '') + '/models';
-  const headers: Record<string, string> = { ...provider.customHeaders };
+  const headers: Record<string, string> = { ...provider.customHeaders, 'Cache-Control': 'no-cache' };
   if (google) headers['x-goog-api-key'] = key;
   else if (anthropic) { headers['x-api-key'] = key; headers['anthropic-version'] = '2023-06-01'; }
   else headers['Authorization'] = `Bearer ${key}`;
@@ -64,6 +95,8 @@ export async function discoverProviderModels(provider: ProviderConfig, signal?: 
       if (typeof rawID !== 'string' || !rawID.trim() || /[\x00-\x1f\x7f-\x9f]/.test(rawID)) continue;
       if (item['lifecycle'] === 'retired') continue;
       const id = google ? rawID.replace(/^models\//, '') : rawID;
+      if (!id.trim()) continue;
+      if (base.origin === 'https://api.openai.com' && /(?:^|[-_])(?:embedding|moderation|tts|whisper|dall-e|realtime|audio|transcribe|image|sora|instruct|babbage|davinci)(?:[-_]|$)/i.test(id)) continue;
       const capabilities: string[] = [];
       const modalities = item['input_modalities'];
       const caps = record(item['capabilities']);
@@ -73,10 +106,70 @@ export async function discoverProviderModels(provider: ProviderConfig, signal?: 
       const name = item['displayName'] ?? item['display_name'] ?? item['name'];
       models.set(id, { id, ...(typeof name === 'string' ? { name } : {}), context: positive(item['inputTokenLimit'] ?? item['max_input_tokens'] ?? item['context_window']), capabilities });
     }
+    if (anthropic && body['has_more'] === true && (typeof body['last_id'] !== 'string' || !body['last_id'])) throw new Error('Incomplete model list returned by Anthropic.');
     cursor = google && typeof body['nextPageToken'] === 'string' ? body['nextPageToken'] : anthropic && body['has_more'] === true && typeof body['last_id'] === 'string' ? body['last_id'] : '';
     if (!cursor) break;
     if (seen.has(cursor) || page === 19) throw new Error('The provider returned too many model pages. Enter a model ID manually.');
     seen.add(cursor);
   }
   return [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function availableName(base: string, entries: Record<string, unknown>): string {
+  const cleaned = base.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z0-9]+/, '') || 'model';
+  let name = cleaned;
+  for (let suffix = 2; entries[name]; suffix++) name = `${cleaned}-${suffix}`;
+  return name;
+}
+
+export function contextTokens(value: string): number {
+  const match = value.replaceAll(',', '').match(/^(\d+(?:\.\d+)?)\s*([km])?$/i);
+  return match ? Number(match[1]) * (match[2]?.toLowerCase() === 'k' ? 1000 : match[2]?.toLowerCase() === 'm' ? 1000000 : 1) : NaN;
+}
+
+export interface CatalogEntry {
+  provider: string;
+  models: DiscoveredModel[];
+  error?: string;
+}
+
+// Fetch each registry once per browse, without applying registry replacements.
+// Only an explicit registry refresh should rewrite a user's configuration.
+export async function liveCatalog(providers: Record<string, ProviderConfig>, signal?: AbortSignal): Promise<CatalogEntry[]> {
+  const registries = new Map<string, ReturnType<typeof fetchCustomRegistry>>();
+  return Promise.all(Object.entries(providers).flatMap(([id, provider]) => {
+    if (id.startsWith('__') || provider.oauth || ['vertexai', 'bedrock'].includes(provider.type) || provider.modelSource === 'static') return [];
+    return [load(id, provider)];
+  }));
+
+  async function load(id: string, provider: ProviderConfig): Promise<CatalogEntry> {
+    const source = readCustomRegistrySource(provider);
+    try {
+      if (!source) return { provider: id, models: await discoverProviderModels(provider, signal) };
+      const key = JSON.stringify(source);
+      const pending = registries.get(key) ?? fetchCustomRegistry(source, { signal });
+      registries.set(key, pending);
+      const entry = (await pending)[id];
+      if (!entry || entry.type !== provider.type || entry.api.replace(/\/$/, '') !== provider.baseUrl?.replace(/\/$/, '')) {
+        throw new Error('Registry provider changed.');
+      }
+      return { provider: id, models: Object.values(entry.models).map(model => ({
+        id: model.id, name: model.name, context: positive(model.limit?.context),
+        capabilities: [
+          ...(model.reasoning ? ['thinking'] : []),
+          ...(model.modalities?.input ?? []).filter(value => ['image', 'audio', 'video'].includes(value)).map(value => value + '_in'),
+        ],
+      })) };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return { provider: id, models: [], error: source ? 'Check registry access or run providers refresh.' : error instanceof Error ? error.message : 'Discovery failed.' };
+    }
+  }
+}
+
+export function unsavedModels(catalog: CatalogEntry[], saved: Record<string, { provider: string; model: string }>) {
+  const known = new Set(Object.values(saved).map(item => `${item.provider}\0${item.model}`));
+  return catalog.flatMap(({ provider, models }) => models
+    .filter(model => !known.has(`${provider}\0${model.id}`))
+    .map(model => ({ provider, model })));
 }

@@ -94,3 +94,57 @@ test('missing environment credentials and Vertex AI offer manual model entry', a
   await assert.rejects(discoverProviderModels({ type: 'openai', baseUrl: 'https://example.com', apiKeyEnv: 'CODERAI_TEST_UNSET_KEY_746125' }), /Set CODERAI_TEST_UNSET_KEY_746125/);
   await assert.rejects(discoverProviderModels({ type: 'vertexai', baseUrl: 'https://example.com' }), /Enter a model ID manually/);
 });
+
+test('automatic discovery does not send ambient OpenAI credentials to compatible gateways', async t => {
+  const f = await serverFixture(t, (_req, res) => res.end('{}'));
+  const previous = process.env.OPENAI_API_KEY;
+  try {
+    process.env.OPENAI_API_KEY = 'private-openai-test-key';
+    await assert.rejects(discoverProviderModels({ type: 'openai', baseUrl: f.baseUrl }), /explicit key/);
+    assert.equal(f.requests.length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previous;
+  }
+});
+
+test('model listing and refresh check live providers without editing aliases, with an offline option', { timeout: 35000 }, async t => {
+  const { fixture } = await import('./fixture.mjs');
+  const { readFile, writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const f = await fixture();
+  t.after(f.cleanup);
+  for (const name of Object.keys(f.env)) if (name.startsWith('CODERAI_MODEL_')) delete f.env[name];
+  const api = await serverFixture(t, (_req, res) => {
+    if (api.requests.length === 3) { res.statusCode = 401; res.end('hidden'); return; }
+    res.end(JSON.stringify({ data: [{ id: 'saved' }, { id: 'fresh-' + api.requests.length }] }));
+  });
+  const path = join(f.home, 'config.toml');
+  const original = `default_model = "mine"
+[providers.test]
+type = "openai_responses"
+base_url = "${api.baseUrl}/v1"
+api_key = "hidden"
+[models.mine]
+provider = "test"
+model = "saved"
+max_context_size = 50000
+`;
+  await writeFile(path, original);
+  const saved = await f.run(['models', 'list', '--saved']);
+  assert.equal(saved.code, 0, saved.stderr);
+  assert.equal(api.requests.length, 0);
+  const listed = await f.run(['models', 'list']);
+  assert.match(listed.stdout, /mine\s+test\s+saved\s+default/);
+  assert.match(listed.stdout, /available\s+test\s+fresh-1/);
+  assert.doesNotMatch(listed.stdout, /available\s+test\s+saved/);
+  const refreshed = await f.run(['providers', 'refresh']);
+  assert.equal(refreshed.code, 0, refreshed.stderr);
+  assert.match(refreshed.stdout, /2 listed, 1 available/);
+  const offline = await f.run(['models', 'list']);
+  assert.match(offline.stdout, /mine\s+test\s+saved/);
+  assert.match(offline.stderr, /401/);
+  assert.doesNotMatch(offline.stdout + offline.stderr, /hidden/);
+  assert.equal(await readFile(path, 'utf8'), original);
+  assert.equal(api.requests.length, 3);
+});

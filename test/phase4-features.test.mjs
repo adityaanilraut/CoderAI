@@ -314,9 +314,11 @@ test('real CLI: headless runs do not advertise NotifyUser even when its flag is 
 
 test('untrusted SDK sessions ignore project permission rules and reject writing a project approval', { timeout: 20000 }, async t => {
   const { access, mkdir, realpath } = await import('node:fs/promises');
-  const f = await fixture(); t.after(f.cleanup);
+  const f = await fixture();
   const runtime = new api.Runtime({ home: f.home, cwd: f.cwd, interactive: true });
-  t.after(() => runtime.close());
+  t.after(async () => {
+    try { await runtime.close(); } finally { await f.cleanup(); }
+  });
   await runtime.harness.setConfig({
     providers: { local: { type: 'openai', baseUrl: f.env.CODERAI_MODEL_BASE_URL, apiKey: 'test' } },
     models: { local: { provider: 'local', model: 'fixture-model', maxContextSize: 131072 } },

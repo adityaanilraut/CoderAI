@@ -36,7 +36,7 @@ const program = new Command().name('coderai').description('CoderAI — a termina
   .option('--yolo', 'automatically approve ordinary tool actions (explicit opt-in)')
   .option('--trust', 'trust this workspace and activate its configuration');
 program.command('login', { hidden: true }).description('show API-key setup guidance').action(() => {
-  writeTerminalOutput('CoderAI does not require an account login.\nSet CODERAI_MODEL_NAME and OPENAI_API_KEY to use an OpenAI-compatible API.\nFor a custom endpoint, also set CODERAI_MODEL_BASE_URL.\nSee README.md for other providers and config.toml examples.\n');
+  writeTerminalOutput('CoderAI does not require an account login.\nFor ChatGPT plan access, run coderai --setup and choose Connect ChatGPT.\nOpenAI API usage is billed separately.\nSet CODERAI_MODEL_NAME and OPENAI_API_KEY to use an OpenAI-compatible API.\nFor a custom endpoint, also set CODERAI_MODEL_BASE_URL.\nSee README.md for other providers and config.toml examples.\n');
 });
 async function withRuntime(run: (runtime: Runtime) => Promise<void>, useModelOverride = false): Promise<void> {
   const opts = program.opts();
@@ -67,10 +67,12 @@ catalog.command('add <providerId>').description('import a provider and its model
   .option('--key-env <name>', 'read the inference API key from this environment variable')
   .action((id: string, options: { baseUrl?: string; keyEnv?: string }) => withRuntime(runtime => addCatalogProvider(runtime, id, options)));
 providers.command('import <url> [key-env]').description('import or replace providers from a Kimi-compatible api.json registry').action((url: string, keyEnv?: string) => withRuntime(runtime => importProviders(runtime, url, keyEnv)));
-providers.command('refresh').description('refresh models from configured provider registries').action(() => withRuntime(refreshProviders));
+providers.command('refresh').description('refresh registries and check live provider model lists').action(() => withRuntime(refreshProviders));
 providers.command('remove <id>').description('remove a provider and its associated models').action((id: string) => withRuntime(runtime => removeProvider(runtime, id)));
 const models = program.command('models').description('manage configured model aliases');
-models.command('list').description('list model aliases and their providers').action(() => withRuntime(listModels));
+models.command('list').description('list saved aliases and live models available to add')
+  .option('--saved', 'show only saved aliases without contacting providers')
+  .action((options: { saved?: boolean }) => withRuntime(runtime => listModels(runtime, options.saved)));
 models.command('add <alias> <provider> <model> <context-size> [capabilities]').description('add a model alias with an optional comma-separated capability list').action((alias: string, provider: string, model: string, context: string, capabilities = '') => withRuntime(runtime => setModel(runtime, alias, provider, model, context, capabilities)));
 models.command('update <alias> <provider> <model> <context-size> [capabilities]').description('update a model alias; omitted capabilities keep their current value').action((alias: string, provider: string, model: string, context: string, capabilities?: string) => withRuntime(async runtime => {
   const config = await runtime.harness.getConfig();

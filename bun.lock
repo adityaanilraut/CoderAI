@@ -67,6 +67,8 @@
     "apps/coderai": {
       "name": "@coderai/cli",
       "dependencies": {
+        "@coderai/agent-core-v2": "workspace:*",
+        "@coderai/oauth": "workspace:*",
         "@coderai/pi-tui": "workspace:*",
         "@coderai/sdk": "workspace:*",
         "@coderai/session-import": "workspace:*",

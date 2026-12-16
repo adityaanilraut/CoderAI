@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@coderai/agent-core-v2": "workspace:*",
+    "@coderai/oauth": "workspace:*",
     "@coderai/sdk": "workspace:*",
     "@coderai/pi-tui": "workspace:*",
     "commander": "^13.1.0",

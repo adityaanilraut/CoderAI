@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { ProviderType } from '@coderai/sdk';
 import type { Runtime } from './runtime.js';
+import { liveCatalog, unsavedModels } from './setup-models.js';
 import { writeTerminalOutput } from './tui/sanitize.js';
 
 const execFileAsync = promisify(execFile);
@@ -37,7 +38,7 @@ export async function doctor(runtime: Runtime, output: (text: string) => void = 
 export async function listProviders(runtime: Runtime): Promise<void> {
   const config = await runtime.harness.getConfig();
   const entries = Object.entries(config.providers);
-  writeTerminalOutput(entries.length ? entries.map(([id, provider]) => `${id}\t${provider.type}\t${provider.apiKeyEnv ? `key: ${provider.apiKeyEnv}` : provider.apiKey ? 'key: configured' : 'key: environment/default'}\n`).join('') : 'No providers configured.\n');
+  writeTerminalOutput(entries.length ? entries.map(([id, provider]) => `${id}\t${provider.type}\t${provider.type === 'chatgpt' ? 'ChatGPT plan via Codex' : provider.apiKeyEnv ? `key: ${provider.apiKeyEnv}` : provider.apiKey ? 'key: configured' : 'key: environment/default'}\n`).join('') : 'No providers configured.\n');
 }
 
 export function ambientProviderCredentials(type: string): string | undefined {
@@ -57,6 +58,7 @@ export async function setProvider(runtime: Runtime, id: string, type: string, ba
   const existing = await runtime.harness.getConfig();
   if (operation === 'add' && existing.providers[id]) throw new Error(`Provider ${id} already exists; use providers update or /setup to change it.`);
   if (operation === 'update' && !existing.providers[id]) throw new Error(`Unknown provider: ${id}`);
+  if (existing.providers[id]?.type === 'chatgpt' || type === 'chatgpt') throw new Error('Manage your ChatGPT sign-in through coderai --setup.');
   if (operation === 'update' && existing.providers[id]?.oauth) throw new Error('This provider is managed by OAuth. Reconnect it through its source instead.');
   if (apiKeyEnv && existing.providers[id]?.source?.['kind'] === 'apiJson' && apiKey === undefined && existing.providers[id]?.source?.['apiKeyEnv'] === apiKeyEnv) {
     throw new Error('Choose a separate API key environment variable for inference.');
@@ -100,13 +102,23 @@ export async function removeProvider(runtime: Runtime, id: string): Promise<void
   writeTerminalOutput(`Provider ${id} and its associated model aliases removed.\n`);
 }
 
-export async function listModels(runtime: Runtime): Promise<void> {
+export async function listModels(runtime: Runtime, savedOnly = false): Promise<void> {
   const config = await runtime.harness.getConfig();
   const entries = Object.entries(config.models ?? {});
   writeTerminalOutput(entries.length ? entries.map(([id, model]) => `${id}\t${model.provider}\t${model.model}${id === config.defaultModel ? '\tdefault' : ''}\n`).join('') : 'No model aliases configured.\n');
+  if (savedOnly) return;
+  const catalog = await liveCatalog(config.providers);
+  for (const entry of catalog) {
+    if (entry.error) {
+      writeTerminalOutput(`${entry.provider} · ${entry.error} Showing saved aliases only.\n`, process.stderr);
+    }
+  }
+  for (const { provider, model } of unsavedModels(catalog, config.models ?? {})) {
+    writeTerminalOutput(`available\t${provider}\t${model.id}\n`);
+  }
 }
 
-export async function setModel(runtime: Runtime, alias: string, provider: string, model: string, context: string, capabilities: string, operation: 'add' | 'update' = 'add'): Promise<void> {
+export async function setModel(runtime: Runtime, alias: string, provider: string, model: string, context: string, capabilities: string, operation: 'add' | 'update' = 'add', output: (message: string) => void = writeTerminalOutput): Promise<void> {
   if (operation === 'add') validName(alias);
   if (alias.startsWith('__') || provider.startsWith('__')) throw new Error('Environment model overrides cannot be edited.');
   const config = await runtime.harness.getConfig();
@@ -120,7 +132,7 @@ export async function setModel(runtime: Runtime, alias: string, provider: string
   const allowed = ['image_in', 'video_in', 'audio_in', 'dynamically_loaded_tools', 'thinking', ...(operation === 'update' ? config.models?.[alias]?.capabilities ?? [] : [])];
   if (caps.some(cap => !allowed.includes(cap))) throw new Error('Capabilities must be a comma-separated list of image_in, video_in, audio_in, dynamically_loaded_tools, or thinking.');
   await runtime.harness.setConfig({ models: { [alias]: { provider, model, maxContextSize: size, capabilities: caps } } });
-  writeTerminalOutput(`Model ${alias} saved.\n`);
+  output(`Model ${alias} saved.\n`);
 }
 
 export async function listCatalog(runtime: Runtime, id?: string): Promise<void> {
@@ -164,11 +176,22 @@ export async function importProviders(runtime: Runtime, url: string, keyEnv?: st
   if (missing.length) writeTerminalOutput(`Configure inference credentials through providers update or /setup for ${missing.join(', ')}.\n`);
 }
 
-export async function refreshProviders(runtime: Runtime): Promise<void> {
+export async function refreshProviders(runtime: Runtime, output: (message: string) => void = writeTerminalOutput): Promise<void> {
   const result = await runtime.harness.refreshProviderModels();
-  for (const item of result.changed) writeTerminalOutput(`${item.provider_id}: +${item.added} / -${item.removed} models\n`);
-  if (!result.changed.length && !result.failed.length) writeTerminalOutput('Provider models are up to date.\n');
-  if (result.failed.length) throw new Error(`Refresh failed. ${result.failed.map(item => `${item.provider} · ${item.reason}`).join('\n')}`);
+  for (const item of result.changed) output(`${item.provider_id}: +${item.added} / -${item.removed} models\n`);
+  for (const id of result.unchanged) output(`${id}: unchanged\n`);
+  const config = await runtime.harness.getConfig();
+  const checked = new Set([...result.changed.map(item => item.provider_id), ...result.unchanged, ...result.failed.map(item => item.provider)]);
+  const direct = Object.fromEntries(Object.entries(config.providers).filter(([id]) => !checked.has(id)));
+  const live = await liveCatalog(direct);
+  const failures = result.failed.map(item => `${item.provider} · ${item.reason}`);
+  for (const entry of live) {
+    if (entry.error) { failures.push(entry.provider); output(`${entry.provider}: ${entry.error}\n`); continue; }
+    const available = unsavedModels([entry], config.models ?? {});
+    output(`${entry.provider}: ${entry.models.length} listed, ${available.length} available to add in /model or setup.\n`);
+  }
+  if (!checked.size && !live.length) output('No providers support live refresh. Add models manually in setup.\n');
+  if (failures.length) throw new Error(`Refresh failed for: ${failures.join(', ')}.`);
 }
 
 export async function setDefaultModel(runtime: Runtime, alias: string, secondary = false): Promise<void> {

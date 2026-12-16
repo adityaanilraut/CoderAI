@@ -6,7 +6,7 @@ import { fuzzyFilter, parseOscColorResponse, StdinBuffer, truncateToWidth, type 
 import { sanitizeTerminalText } from './tui/sanitize.js';
 import { colors, refreshTerminalTheme } from './tui/theme.js';
 
-export type SetupOption = { label: string; description?: string };
+export type SetupOption = { label: string; description?: string; section?: string };
 export type Prompt = ((question: string, secret?: boolean) => Promise<string>) & {
   select?: (title: string, items: SetupOption[], initial: number, back: string) => Promise<number>;
   dispose?: () => void;
@@ -20,7 +20,9 @@ export function setupMenuLines(state: {
   query: string; shortcut: string; columns: number; rows: number;
 }): string[] {
   const { title, items, selected, query, shortcut } = state;
-  const count = Math.max(1, Math.min(9, state.rows - 7));
+  const sections = items.filter(item => item.section).length;
+  const grouped = !query && sections > 0 && items.length + sections + 7 <= state.rows;
+  const count = grouped ? items.length : Math.max(1, Math.min(12, state.rows - 7));
   const start = Math.max(0, Math.min(selected - Math.floor(count / 2), items.length - count));
   const width = Math.max(1, state.columns - 1);
   const clip = (text: string) => truncateToWidth(text, width, '…');
@@ -31,9 +33,10 @@ export function setupMenuLines(state: {
     chalk.hex(colors.primary).bold(`  ${singleLine(title)}`),
     muted(query ? `  Search: ${singleLine(query)}` : shortcut ? `  Option: ${shortcut} · Enter select` : '  ↑/↓ move · Enter select · type to search'),
     muted(`  Esc ${backHint} · Ctrl+C exit`),
-    ...items.slice(start, start + count).map((item, index) => {
+    ...items.slice(start, start + count).flatMap((item, index) => {
       const label = `${item.index === -1 ? '0' : item.index + 1}. ${singleLine(item.label)}`;
-      return start + index === selected ? chalk.hex(colors.primary)(`  ❯ ${label}`) : `    ${label}`;
+      const line = start + index === selected ? chalk.hex(colors.primary).bold(`  ❯ ${label}`) : `    ${label}`;
+      return grouped && item.section ? [muted(`  ── ${item.section} ──`), line] : [line];
     }),
   ];
   if (query && items.length === 1 && items[0]?.index === -1) content.push(muted('  No matching options · Backspace to edit'));

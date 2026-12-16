@@ -63,6 +63,7 @@ import {
   type ProviderConfig,
   type ProvidersChangedEvent,
 } from '#/llm-adapter/provider/provider';
+import { readChatGPTAccount } from '#/llm-adapter/provider/codex-client';
 import { isOAuthCatalogVendor, usesVertexAI } from '#/llm-adapter/provider/provider-definition';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IRegionService } from '#/app/region/region';
@@ -725,6 +726,10 @@ export class AuthSummaryService implements IAuthSummaryService {
         provider,
         providerName,
       });
+      if (provider?.type === 'chatgpt') {
+        await readChatGPTAccount();
+        return;
+      }
       if (auth.apiKey !== undefined) return;
       if (auth.aws !== undefined) return;
       if (auth.apiKeyEnv !== undefined) {
