@@ -136,6 +136,10 @@ test('engine-backed mentions rank files and directories; inline skills preserve 
   const results = await provider.getSuggestions(['look @lgn'], 0, 9, options);
   assert.ok(results.items.some(item => item.label.includes('long-name.ts'))); assert.deepEqual(calls, ['lgn']);
   const dirs = await provider.getSuggestions(['@nested'], 0, 7, options); assert.ok(dirs.items.some(item => item.label.endsWith('/')));
+  await writeFile(join(f.cwd, 'Case.ts'), '');
+  await writeFile(join(f.cwd, 'case-long.ts'), '');
+  const caseMatches = await provider.getSuggestions(['@case'], 0, 5, options);
+  assert.deepEqual(caseMatches.items.slice(0, 2).map(item => item.label), ['case-long.ts', 'Case.ts']);
   const line = 'review /skill:rev and keep this'; const col = 'review /skill:rev'.length;
   const skills = await provider.getSuggestions([line], 0, col, options);
   assert.equal(skills.items[0].value, 'skill:review');
@@ -273,6 +277,8 @@ test('real PTY: fullscreen search, wheel scrolling, links, resize and cancellati
     { wait: '', send: '\x1b' },
     { wait: '', resize: { columns: 52, rows: 18 }, send: '\x1b[<64;10;3M\x1b[<65;10;3M' },
     { wait: '', send: '\x1b[1;5F' },
+    { wait: '', send: '/find no-such-line\r' },
+    { wait: 'No matches', send: '\x1b' },
     { wait: '', send: '/new\r' },
     { wait: 'New session', send: '/quit\r' },
   ], { columns: 90, rows: 26 });
@@ -311,11 +317,18 @@ test('fullscreen host search entry preserves focus and links dispatch through th
     tui.renderNow(true);
     input('\x1b[<0;3;1M'); input('\x1b[<0;3;1m');
     assert.deepEqual(opened, ['https://example.test/link']);
-    tui.openTranscriptSearch(); assert.equal(tui.hasOverlay(), true); assert.equal(focus.focused, false);
-    input('Clickable'); tui.renderNow();
+    input('\x06'); assert.equal(tui.hasOverlay(), true); assert.equal(focus.focused, false);
+    tui.openTranscriptSearch('\x1b[1mClickable\x1b[0m\tlink');
+    tui.renderNow();
     assert.match(writes.join(''), /1\/1/);
+    assert.match(writes.join(''), /Clickable link/);
     input('\x1b'); assert.equal(tui.hasOverlay(), false); assert.equal(focus.focused, true);
     assert.equal(focus.render()[0], 'draft preserved');
+    const dialog = { ...focus, focused: false };
+    const overlay = tui.showOverlay(dialog);
+    input('\x06');
+    assert.equal(tui.getFocusedComponent(), dialog);
+    overlay.hide();
   } finally { tui.stop(); }
 });
 

@@ -300,6 +300,11 @@ export class TerminalView {
       if (!this.stopped) { process.stdin.pause(); this.tui.start(); this.tui.terminal.write('\x1b[?1004h'); this.status.start(); this.tui.setFocus(this.editor); this.tui.requestRender(true); }
     }
   }
+  findTranscript(query: string): void {
+    if (this.tui instanceof TuiAltScreen) this.tui.openTranscriptSearch(query);
+    else this.notice('Transcript search is available in fullscreen mode.');
+  }
+
   setCommands(commands: { name: string; description?: string }[], cwd: string, additionalDirs: readonly string[] = []): void { this.commands = commands; this.setWorkspace(cwd, additionalDirs); }
   stop(): void {
     this.stopped = true;

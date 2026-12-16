@@ -75,6 +75,7 @@ export const help = `/help                         Show commands and keyboard sh
 /init                         Generate project instructions
 /fork [turn]                  Fork through a turn or pick one
 /diff [turn]                  Inspect recorded turn file changes (zero-based ID)
+/find [query]                 Search the fullscreen transcript
 /undo [count]                 Withdraw prompts from context
 /export-md <path>             Export the conversation as Markdown
 /export-debug [path]          Export a session diagnostic archive
@@ -93,7 +94,7 @@ Ctrl+T remove attachments · Ctrl+B detach foreground work or open tasks
 ↑ recalls prompt history · On empty input, ↑ recalls queued work first
 Esc cancels work · Esc twice opens undo when idle
 Ctrl+C cancel or quit · Ctrl+D quit (twice while work is running)
-Fullscreen: Ctrl+Shift+F transcript search · / searches while scrolled up
+Fullscreen: Ctrl+F or Ctrl+Shift+F transcript search · / searches while scrolled up
 PgUp/PgDn or mouse wheel scroll · Enter next match · Shift+Enter previous
 Ctrl+C / Cmd+C copies a fullscreen selection
 Tab / Right Arrow accepts a next-prompt suggestion when enabled
@@ -109,6 +110,9 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
   const session = runtime.session!;
   switch (name) {
     case '/help': await view.showDocument('CoderAI help', groupedHelp(help)); break;
+    case '/find':
+      view.findTranscript(input.trim().slice('/find'.length).trim());
+      break;
     case '/setup': await configureModels(runtime, view); view.message('Setup closed. Configuration refreshed.'); break;
     case '/provider': {
       if (!argument) { await configureModels(runtime, view); view.message('Setup closed. Configuration refreshed.'); }

@@ -126,6 +126,9 @@ export interface Component {
 	/** Optional handler for keyboard input when component has focus. */
 	handleInput?(data: string): void;
 
+	/** Give the focused component first use of fullscreen viewport navigation keys. */
+	capturesViewportInput?: boolean;
+
 	/** Optional normalized mouse handler. */
 	handleMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
 

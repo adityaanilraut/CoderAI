@@ -483,7 +483,9 @@ export async function interactive(runtime: Runtime): Promise<void> {
     predictionCandidate = undefined; view.prediction.cancel(queued ? 'queue' : 'submit');
     const match = text.match(/^(\/\S+)(?=\s|$)/);
     if (match && commandAliases[match[1]!]) text = commandAliases[match[1]!]! + text.slice(match[1]!.length);
+    if (/^\/goal\s+resume\s*$/.test(text)) text = '/goal resume';
     if (text === '/quit' || text === '/exit') { exit(); return; }
+    if (/^\/find(?:\s|$)/.test(text)) { await command(runtime, view, text); return; }
     if (!runtime.session && !busy) {
       if (/^\/(help|settings|config|reload-tui|theme|editor|experiments|experimental|doctor|secondary-model|subagent-model|plugins|skills)(?:\s|$)/.test(text)) { await command(runtime, view, text); await refreshStatus(); return; }
       if (text !== '/setup') { view.notice('Connect a model with /setup before starting a conversation.'); return; }

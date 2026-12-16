@@ -383,6 +383,10 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		return this.currentLayout?.primaryScrollView ?? this.implicitScrollView;
 	}
 
+	private hasSearchableScrollView(): boolean {
+		return this.layoutRoot === undefined || this.currentLayout?.primaryScrollView !== undefined;
+	}
+
 	protected override beforeTerminalStart(): void {
 		this.stopSelectionAutoScroll();
 		this.selectionPressActive = false;
@@ -569,24 +573,31 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		}
 	}
 
-	/** Open transcript search from a host-specific shortcut. */
-	openTranscriptSearch(): void {
-		if (!this.activeSearch) this.toggleSearch();
-	}
-
-	private toggleSearch(): void {
-		if (this.activeSearch) {
-			this.closeSearch();
+	/** Open and focus transcript search, optionally pre-filling a single-line query. */
+	openTranscriptSearch(query?: string): void {
+		const sanitized = query === undefined ? undefined : stripTerminalSequences(query)
+			.replace(/\r\n|[\r\n\t]/g, " ")
+			.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+		const existing = this.activeSearch;
+		if (existing) {
+			existing.overlay?.focus();
+			if (sanitized !== undefined) {
+				existing.component.setQuery(sanitized);
+				this.updateSearchQuery(sanitized);
+			}
 			return;
 		}
+		if (!this.hasSearchableScrollView() || this.isOverlayFocused()) return;
+
 		const component = new AltScreenSearchComponent(
-			(query) => this.updateSearchQuery(query),
+			(nextQuery) => this.updateSearchQuery(nextQuery),
 			this.searchNavigationButtonStyle,
 		);
+		if (sanitized !== undefined) component.setQuery(sanitized);
 		const search: ActiveSearch = {
 			component,
 			index: new AltScreenSearchIndex(),
-			query: "",
+			query: sanitized ?? "",
 			matches: [],
 			selectedIndex: -1,
 			anchorRow: this.getPrimaryScrollView().scrollTop,
@@ -599,6 +610,12 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 			minWidth: 32,
 			margin: 1,
 		});
+		this.requestRender();
+	}
+
+	private toggleSearch(): void {
+		if (this.activeSearch) this.closeSearch();
+		else this.openTranscriptSearch();
 	}
 
 	private closeSearch(): void {
@@ -728,7 +745,8 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		this.flashes.flash(message, durationMs);
 	}
 
-	private shouldDeferViewportInputToOverlay(): boolean {
+	private shouldDeferViewportInput(): boolean {
+		if (this.getFocusedComponent()?.capturesViewportInput) return true;
 		return this.isOverlayFocused() && this.activeSearch?.overlay?.isFocused() !== true;
 	}
 
@@ -808,7 +826,8 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		// full-screen component mounted as the layout root), let navigation keys
 		// fall through to the focused component instead of consuming them.
 		const primaryScrollable = this.getPrimaryScrollView().canScroll;
-		if (keybindings.matches(data, "tui.altScreen.search")) {
+		if (keybindings.matches(data, "tui.altScreen.search") &&
+			(this.activeSearch || (this.hasSearchableScrollView() && !this.isOverlayFocused()))) {
 			if (!isRelease) this.toggleSearch();
 			return { consume: true };
 		}
@@ -826,7 +845,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 				return { consume: true };
 			}
 		}
-		if (this.shouldDeferViewportInputToOverlay()) return undefined;
+		if (this.shouldDeferViewportInput()) return undefined;
 		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.pageUp")) {
 			if (!isRelease) {
 				this.scrollBy(-Math.max(1, this.getPrimaryScrollView().viewportHeight - PAGE_SCROLL_OVERLAP));
@@ -935,8 +954,12 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 
 	private applyMouseDispatchResult(event: TuiMouseEvent, result: TuiMouseDispatchResult): boolean {
 		const focusTarget = this.resolveMouseFocusTarget(result.focusTarget ?? result.target.component);
-		const focusChanged = result.focus === true && this.getFocusedComponent() !== focusTarget;
-		if (result.focus) this.setFocus(focusTarget);
+		const shouldFocus = result.focus === true && !(this.activeSearch && event.type === "wheel");
+		const focusChanged = shouldFocus && this.getFocusedComponent() !== focusTarget;
+		if (shouldFocus) {
+			if (this.activeSearch && focusTarget !== this.activeSearch.component) this.closeSearch();
+			this.setFocus(focusTarget);
+		}
 		if (result.capture) this.mouseCapture = result.target;
 		return (
 			result.render ??
