@@ -2,10 +2,6 @@ import { chatGPTRequest } from '@coderai/agent-core-v2/llm-adapter/provider/chat
 import { fetchCustomRegistry, readCustomRegistrySource } from '@coderai/oauth';
 import type { CoderaiHarness, ProviderConfig } from '@coderai/sdk';
 
-// ChatGPT model discovery may omit the context window.
-// This is an editable compaction budget, never a claim about the server limit.
-export const CHATGPT_CONTEXT_BUDGET = 64_000;
-
 export type DiscoveredModel = { id: string; name?: string; context?: number; capabilities: string[] };
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue => value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {};

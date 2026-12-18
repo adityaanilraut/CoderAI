@@ -1,8 +1,9 @@
 import { connectChatGPT, disconnectChatGPT, readChatGPTAccount } from '@coderai/agent-core-v2/llm-adapter/provider/chatgpt-auth';
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import chalk from 'chalk';
 import type { Runtime } from './runtime.js';
 import { ambientProviderCredentials, importProviders, refreshProviders, removeProvider, setDefaultModel, setModel, setProvider } from './config-commands.js';
-import { CHATGPT_CONTEXT_BUDGET, availableName, contextTokens, discoverProviderModels, browseModelCatalog, browseProviderModels, unsavedModels, type DiscoveredModel } from './model-catalog.js';
+import { availableName, contextTokens, discoverProviderModels, browseModelCatalog, browseProviderModels, unsavedModels, type DiscoveredModel } from './model-catalog.js';
 import { terminalPrompt, SetupCancelled, singleLine, type Prompt, type SetupOption } from './setup-terminal.js';
 import { colors, loadTheme } from './tui/theme.js';
 import { compactPath } from './tui/welcome.js';
@@ -114,7 +115,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
       }
       if (!models.length) { note('No models were returned. Enter a model ID manually or try another provider.'); continue; }
       const choice = await menu(prompt, `Available models · ${providerID}`, [
-        ...models.map(item => ({ label: item.id, description: [item.name !== item.id ? item.name : '', item.context ? `${item.context.toLocaleString('en-US')} tokens` : provider.type === 'chatgpt' ? 'Editable context budget' : 'Context limit required'].filter(Boolean).join(' · ') })),
+        ...models.map(item => ({ label: item.id, description: [item.name !== item.id ? item.name : '', item.context ? `${item.context.toLocaleString('en-US')} tokens` : 'Editable context budget'].filter(Boolean).join(' · ') })),
         { label: 'Enter a model ID manually' },
       ]);
       if (!choice) continue;
@@ -130,7 +131,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
       if (use === 1) { await setDefaultModel(runtime, saved[0]); return; }
     }
     if (model && provider.type === 'chatgpt') {
-      const size = model.context ?? CHATGPT_CONTEXT_BUDGET;
+      const size = model.context ?? DEFAULT_MODEL_CONTEXT_SIZE;
       const choice = await menu(prompt, `ChatGPT · ${model.id}`, [
         { label: 'Save and use as default', description: `${suggested} · ${size.toLocaleString('en-US')} tokens${model.context ? '' : ' · estimated budget'}` },
         ...(!forceDefault ? [{ label: 'Save without changing default' }] : []),
@@ -144,8 +145,8 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
       }
     }
     const alias = await ask(prompt, 'Model alias', suggested, value => nameError(value) || (config.models?.[value] ? 'That alias already exists. Choose another name.' : ''));
-    note(model?.context ? 'Context limit supplied by the provider; press Enter to keep it.' : 'Enter the context limit from your provider (for example 128000 or 128k).');
-    const context = await ask(prompt, 'Context limit in tokens', model?.context ? String(model.context) : '', value => Number.isSafeInteger(contextTokens(value)) && contextTokens(value) > 0 ? '' : 'Enter a positive whole token count, such as 128000, 128k, or 1m.');
+    note(model?.context ? 'Context limit supplied by the provider; press Enter to keep it.' : 'Use the default budget or enter the context limit from your provider.');
+    const context = await ask(prompt, 'Context limit in tokens', String(model?.context ?? DEFAULT_MODEL_CONTEXT_SIZE), value => Number.isSafeInteger(contextTokens(value)) && contextTokens(value) > 0 ? '' : 'Enter a positive whole token count, such as 128000, 128k, or 1m.');
     const caps = await capabilities(prompt, model?.capabilities ?? []);
     await setModel(runtime, alias, providerID, modelID, String(contextTokens(context)), caps);
     if (forceDefault) await setDefaultModel(runtime, alias);

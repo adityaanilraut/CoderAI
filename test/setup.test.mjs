@@ -83,6 +83,15 @@ test('discovery failure and empty lists allow manual entry without losing the pr
   }
 });
 
+test('manual model setup accepts the default context budget', async () => {
+  const f = fixture(['2', '1', '2', 'example-model', '', '', '1', '1', '0'], {
+    providers: { custom: { type: 'openai' } },
+  });
+  await runSetup(f.runtime, f.prompt, noDiscovery);
+  assert.equal(f.config.models['example-model'].maxContextSize, 300000);
+  assert.equal(f.config.defaultModel, 'example-model');
+});
+
 test('setup suggests unique aliases, rejects duplicates, and preserves the current default', async () => {
   const f = fixture(['2', '1', '2', 'model', 'model', '', '1m', '1', '', '0'], {
     providers: { custom: { type: 'openai' } },

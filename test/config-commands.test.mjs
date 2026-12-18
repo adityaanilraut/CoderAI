@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parse } from 'smol-toml';
 import { fixture } from './fixture.mjs';
 
 test('provider and model commands preserve existing configuration and never expose keys', { timeout: 45000 }, async t => {
@@ -21,6 +22,7 @@ test('provider and model commands preserve existing configuration and never expo
   await run('providers', 'add', 'second', 'openai', base, 'TEST_KEY_B');
   await run('models', 'add', 'second-model', 'second', 'two', '100000', 'thinking');
   await run('models', 'secondary', 'second-model');
+  await run('models', 'add', 'fallback-model', 'second', 'three');
   await run('permission-default', 'manual');
   const providers = await run('providers', 'list');
   assert.match(providers.stdout, /first\s+openai/); assert.match(providers.stdout, /second\s+openai/);
@@ -29,6 +31,7 @@ test('provider and model commands preserve existing configuration and never expo
   assert.match(models.stdout, /second-model\s+second\s+two/);
   const config = await readFile(join(f.home, 'config.toml'), 'utf8');
   assert.match(config, /first-model/); assert.match(config, /second-model/);
+  assert.equal(parse(config).models['fallback-model'].max_context_size, 300000);
   assert.doesNotMatch(config, /secret-value-/);
   await run('doctor');
   const duplicate = await f.run(['providers', 'add', 'first', 'openai', base, 'TEST_KEY_A']);
@@ -97,14 +100,16 @@ test('cloud provider commands accept optional endpoints and ambient credentials'
 test('models.dev catalog lists and imports through a local HTTP fixture without sending credentials', { timeout: 30000 }, async t => {
   const { createServer } = await import('node:http');
   const { writeFile } = await import('node:fs/promises');
-  const { parse } = await import('smol-toml');
   const f = await fixture(); t.after(f.cleanup);
   const requests = [];
   const catalog = {
     example: {
       id: 'example', name: 'Example Catalog Provider', type: 'openai', api: f.env.CODERAI_MODEL_BASE_URL,
       env: ['CATALOG_SUGGESTED_KEY'],
-      models: { 'test-model': { id: 'test-model', name: 'Catalog Test', limit: { context: 64000, output: 4096 } } },
+      models: {
+        'test-model': { id: 'test-model', name: 'Catalog Test', limit: { context: 64000, output: 4096 } },
+        'z-output-only': { id: 'z-output-only', name: 'Output Only', limit: { output: 4096 } },
+      },
     },
   };
   const registry = createServer((req, res) => {
@@ -130,10 +135,11 @@ test('models.dev catalog lists and imports through a local HTTP fixture without 
     assert.equal(result.code, 0, result.stderr);
     return result.stdout;
   };
-  assert.match(await run('list'), /example\s+Example Catalog Provider\s+1 models/);
+  assert.match(await run('list'), /example\s+Example Catalog Provider\s+2 models/);
   const detail = await run('list', 'example');
   assert.match(detail, /CATALOG_SUGGESTED_KEY/);
   assert.match(detail, /test-model\s+Catalog Test\s+64000 context tokens/);
+  assert.match(detail, /z-output-only\s+Output Only\s+300000 context tokens/);
 
   const configPath = join(f.home, 'config.toml');
   await run('add', 'example');
@@ -142,6 +148,7 @@ test('models.dev catalog lists and imports through a local HTTP fixture without 
   assert.equal(config.providers.example.api_key_env, undefined);
   assert.equal(config.providers.example.source, undefined);
   assert.equal(config.models['example/test-model'].max_context_size, 64000);
+  assert.equal(config.models['example/z-output-only'].max_context_size, 300000);
   assert.equal(config.default_model, 'example/test-model');
   const conflict = await f.run(['providers', 'catalog', 'add', 'example']);
   assert.equal(conflict.code, 1);

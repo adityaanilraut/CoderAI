@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import type { ProviderType } from '@coderai/sdk';
 import type { Runtime } from './runtime.js';
 import { browseModelCatalog, refreshModelCatalog, unsavedModels } from './model-catalog.js';
@@ -118,14 +119,14 @@ export async function listModels(runtime: Runtime, savedOnly = false): Promise<v
   }
 }
 
-export async function setModel(runtime: Runtime, alias: string, provider: string, model: string, context: string, capabilities: string, operation: 'add' | 'update' = 'add', output: (message: string) => void = writeTerminalOutput): Promise<void> {
+export async function setModel(runtime: Runtime, alias: string, provider: string, model: string, context: string | undefined, capabilities: string, operation: 'add' | 'update' = 'add', output: (message: string) => void = writeTerminalOutput): Promise<void> {
   if (operation === 'add') validName(alias);
   if (alias.startsWith('__') || provider.startsWith('__')) throw new Error('Environment model overrides cannot be edited.');
   const config = await runtime.harness.getConfig();
   if (operation === 'add' && config.models?.[alias]) throw new Error(`Model alias ${alias} already exists; use models update or /setup to change it.`);
   if (operation === 'update' && !config.models?.[alias]) throw new Error(`Unknown model alias: ${alias}`);
   if (!config.providers[provider]) throw new Error(`Unknown provider: ${provider}`);
-  const size = Number(context);
+  const size = context === undefined ? DEFAULT_MODEL_CONTEXT_SIZE : Number(context);
   if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Context size must be a positive integer.');
   if (!model.trim()) throw new Error('Model identifier cannot be empty.');
   const caps = capabilities ? capabilities.split(',').map(value => value.trim()).filter(Boolean) : [];

@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import { parseBooleanEnv } from '#/_base/utils/env';
 import { Error2 } from '#/_base/errors/errors';
 
@@ -10,8 +11,6 @@ import { resolveProviderEndpoint } from '#/llm-adapter/provider/provider-definit
 import { ENV_MODEL_PROVIDER_KEY } from './configSection';
 
 export const ENV_MODEL_ALIAS_KEY = '__kimi_env_model__';
-
-const DEFAULT_MAX_CONTEXT_SIZE = 262144;
 
 const DEFAULT_CAPABILITIES = ['image_in', 'thinking'];
 
@@ -117,7 +116,7 @@ export const kimiModelEnvOverlay: ConfigEffectiveOverlay = {
     const maxContextRaw = trimmed(getEnv('KIMI_MODEL_MAX_CONTEXT_SIZE'));
     const maxContextSize =
       maxContextRaw === undefined
-        ? DEFAULT_MAX_CONTEXT_SIZE
+        ? DEFAULT_MODEL_CONTEXT_SIZE
         : parsePositiveInt(maxContextRaw, 'KIMI_MODEL_MAX_CONTEXT_SIZE');
 
     const maxOutputRaw = trimmed(getEnv('KIMI_MODEL_MAX_OUTPUT_SIZE'));

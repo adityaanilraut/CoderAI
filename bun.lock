@@ -74,6 +74,7 @@
       "name": "@coderai/cli",
       "dependencies": {
         "@coderai/agent-core-v2": "workspace:*",
+        "@coderai/core": "workspace:*",
         "@coderai/oauth": "workspace:*",
         "@coderai/pi-tui": "workspace:*",
         "@coderai/sdk": "workspace:*",
@@ -202,6 +203,7 @@
       "name": "@coderai/oauth",
       "version": "0.5.0",
       "dependencies": {
+        "@coderai/core": "workspace:*",
         "proper-lockfile": "^4.1.2",
         "zod": "4.3.6",
       },

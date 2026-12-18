@@ -73,7 +73,7 @@ CoderAI calls the Responses API directly. It manages the conversation, tools, MC
 
 1. Run `coderai --setup` and select **Sign in with ChatGPT → Continue in a browser**.
 2. Open the printed link on the same machine within five minutes. Approve plan sharing for CoderAI. Signing in with identity permissions alone cannot enable model calls. Keep the link private.
-3. Choose an available model and **Save and use as default**. When the service omits a context window, CoderAI suggests an editable 64,000-token compaction budget. The model's actual limit may differ.
+3. Choose an available model and **Save and use as default**. Review the context budget before saving.
 4. Start a new conversation or use `/model` in an existing one. The `CODERAI_MODEL_NAME` and `KIMI_MODEL_NAME` environment overrides take precedence over your saved default and can select an API-billed provider.
 
 **Upgrading from the Codex connection** requires a fresh sign-in. Existing `chatgpt` aliases and defaults are preserved. Select your existing model and choose **Use … as default** to reuse its alias. If the new catalog omits it, choose an available model. CoderAI leaves old Codex credentials untouched and never uses them for this connection.
@@ -85,6 +85,8 @@ Credentials are stored separately from `config.toml` under `$CODERAI_HOME/creden
 `coderai models list` shows saved aliases and checks supported connections for other available models. Use `coderai models list --saved` for an offline listing. The `/model` picker refreshes the selected provider on every visit. `/secondary-model` and the setup default picker also check for new options. Selecting a live entry prompts you to save it. Browsing reads metadata, preserves existing aliases and never sends a completion. A saved model can still appear after a provider stops listing it. Check provider access if it fails.
 
 For key-based services choose **Add a provider**, then **Select and add a model now**. Browse provider models or enter an ID manually. New OpenAI connections use Responses on the official endpoint. The OpenAI preset uses Chat Completions for a replacement host. Select **Custom provider** to set the protocol explicitly. Confirm reported context limits and capabilities or enter the provider's documented values. Context limits accept whole token counts, `128k` or `1m`. Bedrock and Vertex AI use manual IDs.
+
+Across providers, CoderAI uses a local budget of 300,000 tokens when no context limit is available. Provider-reported limits and explicit alias settings take precedence. The provider's actual limit may differ from the fallback. Leave `[context-size]` out of `coderai models add <alias> <provider> <model> [context-size]` to use the default when adding an alias manually.
 
 See the [setup and model review](docs/model-setup-review.md) for the previous behavior, refresh coverage and limitations.
 

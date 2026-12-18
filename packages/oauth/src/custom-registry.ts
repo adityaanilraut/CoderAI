@@ -1,3 +1,5 @@
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
+
 import {
   KIMI_CODE_PLATFORM_ID,
   KIMI_CODE_PROVIDER_NAME,
@@ -113,12 +115,7 @@ export interface CustomRegistryProviderEntry {
   readonly models: Record<string, CustomRegistryModelEntry>;
 }
 
-/**
- * Tuned slightly below typical real values so the local compactor kicks in
- * before the upstream rejects with a context-overflow 4xx. Users can override
- * by editing `~/.kimi-code/config.toml`.
- */
-export const CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT = 131072;
+export const CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT = DEFAULT_MODEL_CONTEXT_SIZE;
 export const CUSTOM_REGISTRY_DEFAULT_CAPABILITIES = ['tool_use'] as const;
 
 const ALLOWED_PROVIDER_TYPES: ReadonlySet<CustomRegistryProviderType> = new Set([
@@ -450,16 +447,15 @@ function hasRichCapabilityHints(model: CustomRegistryModelEntry): boolean {
   );
 }
 
-function resolveMaxContextSize(model: CustomRegistryModelEntry): number {
+function resolveMaxContextSize(model: CustomRegistryModelEntry, existing: unknown): number {
   const context = model.limit?.context;
-  const output = model.limit?.output;
   if (typeof context === 'number' && Number.isInteger(context) && context > 0) {
     return context;
   }
-  if (typeof output === 'number' && Number.isInteger(output) && output > 0) {
-    return output;
-  }
-  return CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT;
+  const previous = isRecord(existing) ? existing['maxContextSize'] : undefined;
+  return typeof previous === 'number' && Number.isInteger(previous) && previous > 0
+    ? previous
+    : CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT;
 }
 
 function resolveMaxOutputSize(model: CustomRegistryModelEntry): number | undefined {
@@ -546,12 +542,12 @@ export function applyCustomRegistryProvider(
   const modelEntries = Object.entries(entry.models);
   for (const [modelKey, model] of modelEntries) {
     const aliasKey = `${providerKey}/${modelKey}`;
-    const maxContextSize = resolveMaxContextSize(model);
+    const existing = existingModels[aliasKey];
+    const maxContextSize = resolveMaxContextSize(model, existing);
     const maxOutputSize = resolveMaxOutputSize(model);
     const capabilities = resolveCapabilities(model);
     const displayName =
       typeof model.name === 'string' && model.name.length > 0 ? model.name : model.id;
-    const existing = isRecord(existingModels[aliasKey]) ? existingModels[aliasKey] : {};
     const upgrade = model.upgrade;
     const target =
       upgrade === undefined

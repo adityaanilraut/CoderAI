@@ -81,7 +81,7 @@ const models = program.command('models').description('manage configured model al
 models.command('list').description('list saved aliases and live models available to add')
   .option('--saved', 'show only saved aliases without contacting providers')
   .action((options: { saved?: boolean }) => withConfig((runtime, { listModels }) => listModels(runtime, options.saved)));
-models.command('add <alias> <provider> <model> <context-size> [capabilities]').description('add a model alias with an optional comma-separated capability list').action((alias: string, provider: string, model: string, context: string, capabilities = '') => withConfig((runtime, { setModel }) => setModel(runtime, alias, provider, model, context, capabilities)));
+models.command('add <alias> <provider> <model> [context-size] [capabilities]').description('add a model alias with an optional context size and comma-separated capabilities').action((alias: string, provider: string, model: string, context: string | undefined, capabilities = '') => withConfig((runtime, { setModel }) => setModel(runtime, alias, provider, model, context, capabilities)));
 models.command('update <alias> <provider> <model> <context-size> [capabilities]').description('update a model alias; omitted capabilities keep their current value').action((alias: string, provider: string, model: string, context: string, capabilities?: string) => withConfig(async (runtime, { setModel }) => {
   const config = await runtime.harness.getConfig();
   await setModel(runtime, alias, provider, model, context, capabilities ?? config.models?.[alias]?.capabilities?.join(',') ?? '', 'update');

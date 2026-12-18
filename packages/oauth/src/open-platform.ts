@@ -1,3 +1,5 @@
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
+
 import { readApiErrorMessage } from './api-error';
 import { isRecord } from './utils';
 import { parseKimiCodeCustomHeaders } from './identity';
@@ -48,7 +50,7 @@ function toModelInfo(item: unknown): ManagedKimiCodeModelInfo | undefined {
   if (!isRecord(item) || typeof item['id'] !== 'string' || item['id'].length === 0) {
     return undefined;
   }
-  const contextLength = Number(item['context_length']);
+  const contextLength = Number(item['context_length'] ?? DEFAULT_MODEL_CONTEXT_SIZE);
   if (!Number.isInteger(contextLength) || contextLength <= 0) {
     throw new Error(`Model "${item['id']}" must include a positive context_length.`);
   }

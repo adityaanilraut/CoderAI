@@ -1,6 +1,7 @@
 import { parsePattern } from '@coderai/agent-core-v2/agent/permissionRules/matchesRule';
 import { McpStdioMessageBytesSchema } from '@coderai/agent-core-v2/mcpCore/config-schema';
 import { EnvironmentsSectionSchema } from '@coderai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import { z } from 'zod';
 
 import { ErrorCodes, KimiError } from '#/errors';
@@ -107,8 +108,12 @@ export const ModelAliasOverrideSchema = ModelAliasBaseSchema.omit({
 
 export type ModelAliasOverrides = z.infer<typeof ModelAliasOverrideSchema>;
 
-export const ModelAliasSchema = ModelAliasBaseSchema.extend({
+const ConfiguredModelAliasSchema = ModelAliasBaseSchema.extend({
   overrides: ModelAliasOverrideSchema.optional(),
+});
+
+export const ModelAliasSchema = ConfiguredModelAliasSchema.extend({
+  maxContextSize: ModelAliasBaseSchema.shape.maxContextSize.default(DEFAULT_MODEL_CONTEXT_SIZE),
 });
 
 export type ModelAlias = z.infer<typeof ModelAliasSchema>;
@@ -355,7 +360,7 @@ export const KimiConfigSchema = z.object({
 export type KimiConfig = z.infer<typeof KimiConfigSchema>;
 
 const ProviderConfigPatchSchema = ProviderConfigSchema.partial();
-const ModelAliasPatchSchema = ModelAliasSchema.partial();
+const ModelAliasPatchSchema = ConfiguredModelAliasSchema.partial();
 const ThinkingConfigPatchSchema = ThinkingConfigSchema.partial();
 const PermissionConfigPatchSchema = PermissionConfigSchema.partial();
 const LoopControlPatchSchema = LoopControlSchema.partial();
@@ -424,17 +429,17 @@ export function validateConfig(config: unknown): KimiConfig {
 }
 
 export function formatConfigValidationError(error: unknown): string {
-  const missingModelContextSize = missingModelContextSizeMessage(error);
-  if (missingModelContextSize !== undefined) return missingModelContextSize;
+  const invalidModelContextSize = invalidModelContextSizeMessage(error);
+  if (invalidModelContextSize !== undefined) return invalidModelContextSize;
   return error instanceof Error ? error.message : String(error);
 }
 
-function missingModelContextSizeMessage(error: unknown): string | undefined {
+function invalidModelContextSizeMessage(error: unknown): string | undefined {
   if (!(error instanceof z.ZodError)) return undefined;
   for (const issue of error.issues) {
     const [section, modelName, field] = issue.path;
     if (section === 'models' && typeof modelName === 'string' && field === 'maxContextSize') {
-      return `Model "${modelName}" must define a positive max_context_size in config.toml.`;
+      return `Model "${modelName}" sets an invalid max_context_size in config.toml. Use a positive integer.`;
     }
   }
   return undefined;
