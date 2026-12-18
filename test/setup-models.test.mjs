@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-const { discoverProviderModels } = await import('../apps/coderai/src/setup-models.ts');
+const { browseModelCatalog, browseProviderModels, discoverProviderModels } = await import('../apps/coderai/src/model-catalog.ts');
 
 async function serverFixture(t, handler) {
   const requests = [];
@@ -106,6 +106,22 @@ test('automatic discovery does not send ambient OpenAI credentials to compatible
     if (previous === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previous;
   }
+});
+
+test('individual and bulk discovery share registry model metadata and deduplicate each browse', async t => {
+  const api = 'https://inference.example.test/v1';
+  const entry = id => ({ id, name: id, api, type: 'openai', models: {
+    model: { id: `${id}-model`, name: 'Test model', limit: { context: 64000 }, modalities: { input: ['text', 'image'] } },
+  } });
+  const f = await serverFixture(t, (_req, res) => res.end(JSON.stringify({ first: entry('first'), second: entry('second') })));
+  const provider = { type: 'openai', baseUrl: api, source: { kind: 'apiJson', url: `${f.baseUrl}/api.json` } };
+  const direct = await browseProviderModels('first', provider);
+  const bulk = await browseModelCatalog({ first: provider, second: provider, static: { ...provider, modelSource: 'static' } });
+  assert.deepEqual(bulk.map(item => item.provider), ['first', 'second']);
+  assert.deepEqual(bulk[0].models, direct);
+  assert.equal(direct[0].context, 64000);
+  assert.deepEqual(direct[0].capabilities, ['image_in']);
+  assert.deepEqual(f.requests.map(item => item.url), ['/api.json', '/api.json']);
 });
 
 test('model listing and refresh check live providers without editing aliases, with an offline option', { timeout: 35000 }, async t => {

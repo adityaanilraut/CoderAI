@@ -106,13 +106,16 @@ test('packaged MiniDb worker builds a real text index', { timeout: 30000 }, asyn
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('CLI fails clearly if its packaged MiniDb worker is missing', async t => {
+test('CLI help runs without the worker, and commands that initialize the engine report a missing worker', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'coderai-missing-worker-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { copyFile, symlink } = await import('node:fs/promises');
   await copyFile(resolve('dist/coderai.mjs'), join(dir, 'coderai.mjs'));
   await symlink(resolve('node_modules'), join(dir, 'node_modules'), 'junction');
-  await assert.rejects(exec(process.execPath, [join(dir, 'coderai.mjs'), '--help']), error => {
+  const cli = join(dir, 'coderai.mjs');
+  const help = await exec(process.execPath, [cli, '--help']);
+  assert.match(help.stdout, /Usage: coderai/);
+  await assert.rejects(exec(process.execPath, [cli, 'doctor']), error => {
     assert.match(error.stderr, /MiniDb text-build worker entry is not readable/);
     return true;
   });

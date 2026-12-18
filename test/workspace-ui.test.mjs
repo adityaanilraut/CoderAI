@@ -282,6 +282,9 @@ test('built-in semantic colors remain legible and code highlighting follows the 
     const code = markdownTheme.highlightCode('const name = "value"; // comment', 'javascript').join('\n');
     assert.equal(stripTerminalSequences(code), 'const name = "value"; // comment');
     assert.ok(code.includes(chalk.hex(colors.primary)('const'))); assert.ok(code.includes(chalk.hex(colors.success)('"value"')));
+    const markup = 'const code = "<span>&amp;</span>";\n// &#x1b;';
+    assert.equal(stripTerminalSequences(markdownTheme.highlightCode(markup, 'js').join('\n')), markup);
+    assert.equal(markdownTheme.highlightCode(markup, 'unknown-language').join('\n'), markup);
     if (previous) assert.notEqual(code, previous); previous = code;
   }
   await setTheme('dark');

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { ProviderType } from '@coderai/sdk';
 import type { Runtime } from './runtime.js';
-import { liveCatalog, unsavedModels } from './setup-models.js';
+import { browseModelCatalog, refreshModelCatalog, unsavedModels } from './model-catalog.js';
 import { writeTerminalOutput } from './tui/sanitize.js';
 
 const execFileAsync = promisify(execFile);
@@ -107,7 +107,7 @@ export async function listModels(runtime: Runtime, savedOnly = false): Promise<v
   const entries = Object.entries(config.models ?? {});
   writeTerminalOutput(entries.length ? entries.map(([id, model]) => `${id}\t${model.provider}\t${model.model}${id === config.defaultModel ? '\tdefault' : ''}\n`).join('') : 'No model aliases configured.\n');
   if (savedOnly) return;
-  const catalog = await liveCatalog(config.providers);
+  const catalog = await browseModelCatalog(config.providers);
   for (const entry of catalog) {
     if (entry.error) {
       writeTerminalOutput(`${entry.provider} · ${entry.error} Showing saved aliases only.\n`, process.stderr);
@@ -177,20 +177,16 @@ export async function importProviders(runtime: Runtime, url: string, keyEnv?: st
 }
 
 export async function refreshProviders(runtime: Runtime, output: (message: string) => void = writeTerminalOutput): Promise<void> {
-  const result = await runtime.harness.refreshProviderModels();
+  const { refresh: result, live, models } = await refreshModelCatalog(runtime.harness);
   for (const item of result.changed) output(`${item.provider_id}: +${item.added} / -${item.removed} models\n`);
   for (const id of result.unchanged) output(`${id}: unchanged\n`);
-  const config = await runtime.harness.getConfig();
-  const checked = new Set([...result.changed.map(item => item.provider_id), ...result.unchanged, ...result.failed.map(item => item.provider)]);
-  const direct = Object.fromEntries(Object.entries(config.providers).filter(([id]) => !checked.has(id)));
-  const live = await liveCatalog(direct);
   const failures = result.failed.map(item => `${item.provider} · ${item.reason}`);
   for (const entry of live) {
     if (entry.error) { failures.push(entry.provider); output(`${entry.provider}: ${entry.error}\n`); continue; }
-    const available = unsavedModels([entry], config.models ?? {});
+    const available = unsavedModels([entry], models);
     output(`${entry.provider}: ${entry.models.length} listed, ${available.length} available to add in /model or setup.\n`);
   }
-  if (!checked.size && !live.length) output('No providers support live refresh. Add models manually in setup.\n');
+  if (!result.changed.length && !result.unchanged.length && !live.length && !failures.length) output('No providers support live refresh. Add models manually in setup.\n');
   if (failures.length) throw new Error(`Refresh failed for: ${failures.join(', ')}.`);
 }
 

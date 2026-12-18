@@ -213,7 +213,7 @@ Place JSON files in `~/.coderai/themes/` (or `themes/` under `CODERAI_HOME`). Th
 }
 ```
 
-The optional `base` is `dark` or `light` (default: `dark`). Supported color tokens are `primary`, `textMuted`, `success`, `error`, and `warning`; omitted or invalid colors use the base palette. Setup menus, conversation chrome, and syntax highlighting share these tokens. Changes to an active custom file take effect when it is selected again.
+The optional `base` is `dark` or `light` (default: `dark`). Supported color tokens are `primary`, `textMuted`, `success`, `error`, and `warning`; omitted or invalid colors use the base palette. Setup menus, conversation chrome, and syntax highlighting share these tokens. Code fences highlight common languages and display other languages as plain text. Changes to an active custom file take effect when it is selected again.
 
 The default theme is `auto`. The conversation interface and standalone setup query the terminal background through OSC 11 without blocking startup, with a 200 ms deadline. A valid reply selects the light or dark palette; unsupported, malformed, or late replies leave the fallback palette in place. The fallback uses `COLORFGBG` when valid, otherwise dark. Explicit `dark`, `light`, and custom themes are respected and skip detection. Setup uses the same saved theme and palette as the conversation; its first menu also checks the background when automatic detection is enabled. Terminal color replies are kept out of the draft, including delayed fragments.
 

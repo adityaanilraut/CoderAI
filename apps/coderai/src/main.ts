@@ -1,18 +1,17 @@
-import { capabilityText, installCapabilityAndWait, resolvePluginSource, pluginAction } from './plugin-operations.js';
 import { Command } from 'commander';
 import { fileURLToPath } from 'node:url';
-import { configureTextBuildWorkerRuntime } from '@coderai/sdk';
 import { identity } from './identity.js';
-import { Runtime } from './runtime.js';
-import { runImportSessionsCommand } from './session-import/command.js';
-import { headless } from './headless.js';
-import { interactive } from './tui/app.js';
-import { setup } from './setup.js';
+import type { Runtime, RuntimeOptions } from './runtime.js';
+import { parseLimit, parseTurn } from './session-arguments.js';
 import { sanitizeTerminalText, writeTerminalOutput } from './tui/sanitize.js';
-import { latestSessionId } from './session-selection.js';
-import { forkSession, exportSessionMarkdown, exportSessionZip, importSession, listSessions, parseLimit, parseTurn } from './session-operations.js';
-import { doctor, listCatalog, addCatalogProvider, importProviders, refreshProviders, listProviders, setProvider, removeProvider, listModels, setModel, setDefaultModel, setDefaultPermission } from './config-commands.js';
-import { authenticateMcpConfiguration, resetMcpAuthentication, listMcpConfiguration, writeMcpConfiguration, removeMcpConfiguration, testMcpConfiguration } from './mcp-operations.js';
+import type {} from './bundled-assets.js';
+
+async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
+  const { Runtime, configureTextBuildWorkerRuntime } = await import('./runtime.js');
+  const worker = globalThis.__coderaiBundledAssets?.worker;
+  configureTextBuildWorkerRuntime(worker ? await worker() : fileURLToPath(new URL('./text-build-worker.mjs', import.meta.url)));
+  return new Runtime(options);
+}
 
 function collect(value: string, previous: string[]): string[] { return [...previous, value]; }
 const program = new Command().name('coderai').description('CoderAI — a terminal coding assistant').version(identity.version)
@@ -40,12 +39,21 @@ program.command('login', { hidden: true }).description('show API-key setup guida
 });
 async function withRuntime(run: (runtime: Runtime) => Promise<void>, useModelOverride = false): Promise<void> {
   const opts = program.opts();
-  const runtime = new Runtime({ cwd: opts['cwd'] ?? process.cwd(), trust: opts['trust'], model: useModelOverride ? opts['model'] : undefined });
+  const runtime = await createRuntime({ cwd: opts['cwd'] ?? process.cwd(), trust: opts['trust'], model: useModelOverride ? opts['model'] : undefined });
   try { await run(runtime); } finally { await runtime.close(); }
 }
-program.command('doctor').description('check local configuration and dependencies').action(() => withRuntime(async runtime => { process.exitCode = await doctor(runtime); }));
+function withCommands<T>(load: () => Promise<T>) {
+  return (run: (runtime: Runtime, commands: T) => Promise<void>, useModelOverride = false) =>
+    withRuntime(async runtime => run(runtime, await load()), useModelOverride);
+}
+const withConfig = withCommands(() => import('./config-commands.js'));
+const withMcp = withCommands(() => import('./mcp-operations.js'));
+const withSessions = withCommands(() => import('./session-operations.js'));
+const withPlugins = withCommands(() => import('./plugin-operations.js'));
+
+program.command('doctor').description('check local configuration and dependencies').action(() => withConfig(async (runtime, { doctor }) => { process.exitCode = await doctor(runtime); }));
 const providers = program.command('providers').description('manage configured providers');
-providers.command('list').description('list configured providers').action(() => withRuntime(listProviders));
+providers.command('list').description('list configured providers').action(() => withConfig((runtime, { listProviders }) => listProviders(runtime)));
 for (const action of ['add', 'update'] as const) {
   providers.command(`${action} <id> <type> [base-url] [key-env]`)
     .description(action === 'add' ? 'add a provider (including bedrock and vertexai)' : 'update a provider while preserving its model aliases')
@@ -57,55 +65,59 @@ for (const action of ['add', 'update'] as const) {
     .option('--location <location>', 'Google Cloud location (Vertex AI)')
     .action((id: string, type: string, url: string | undefined, key: string | undefined, options: {
       baseUrl?: string; keyEnv?: string; region?: string; profile?: string; project?: string; location?: string;
-    }) => withRuntime(runtime => setProvider(runtime, id, type, options.baseUrl ?? url, options.keyEnv ?? key, undefined, action, options)));
+    }) => withConfig((runtime, { setProvider }) => setProvider(runtime, id, type, options.baseUrl ?? url, options.keyEnv ?? key, undefined, action, options)));
 }
 const catalog = providers.command('catalog').description('browse and import providers from models.dev');
 catalog.command('list [providerId]').description('list catalog providers or the models for one provider')
-  .action((id?: string) => withRuntime(runtime => listCatalog(runtime, id)));
+  .action((id?: string) => withConfig((runtime, { listCatalog }) => listCatalog(runtime, id)));
 catalog.command('add <providerId>').description('import a provider and its models from the catalog')
   .option('--base-url <url>', 'override the inference endpoint')
   .option('--key-env <name>', 'read the inference API key from this environment variable')
-  .action((id: string, options: { baseUrl?: string; keyEnv?: string }) => withRuntime(runtime => addCatalogProvider(runtime, id, options)));
-providers.command('import <url> [key-env]').description('import or replace providers from a Kimi-compatible api.json registry').action((url: string, keyEnv?: string) => withRuntime(runtime => importProviders(runtime, url, keyEnv)));
-providers.command('refresh').description('refresh registries and check live provider model lists').action(() => withRuntime(refreshProviders));
-providers.command('remove <id>').description('remove a provider and its associated models').action((id: string) => withRuntime(runtime => removeProvider(runtime, id)));
+  .action((id: string, options: { baseUrl?: string; keyEnv?: string }) => withConfig((runtime, { addCatalogProvider }) => addCatalogProvider(runtime, id, options)));
+providers.command('import <url> [key-env]').description('import or replace providers from a Kimi-compatible api.json registry').action((url: string, keyEnv?: string) => withConfig((runtime, { importProviders }) => importProviders(runtime, url, keyEnv)));
+providers.command('refresh').description('refresh registries and check live provider model lists').action(() => withConfig((runtime, { refreshProviders }) => refreshProviders(runtime)));
+providers.command('remove <id>').description('remove a provider and its associated models').action((id: string) => withConfig((runtime, { removeProvider }) => removeProvider(runtime, id)));
 const models = program.command('models').description('manage configured model aliases');
 models.command('list').description('list saved aliases and live models available to add')
   .option('--saved', 'show only saved aliases without contacting providers')
-  .action((options: { saved?: boolean }) => withRuntime(runtime => listModels(runtime, options.saved)));
-models.command('add <alias> <provider> <model> <context-size> [capabilities]').description('add a model alias with an optional comma-separated capability list').action((alias: string, provider: string, model: string, context: string, capabilities = '') => withRuntime(runtime => setModel(runtime, alias, provider, model, context, capabilities)));
-models.command('update <alias> <provider> <model> <context-size> [capabilities]').description('update a model alias; omitted capabilities keep their current value').action((alias: string, provider: string, model: string, context: string, capabilities?: string) => withRuntime(async runtime => {
+  .action((options: { saved?: boolean }) => withConfig((runtime, { listModels }) => listModels(runtime, options.saved)));
+models.command('add <alias> <provider> <model> <context-size> [capabilities]').description('add a model alias with an optional comma-separated capability list').action((alias: string, provider: string, model: string, context: string, capabilities = '') => withConfig((runtime, { setModel }) => setModel(runtime, alias, provider, model, context, capabilities)));
+models.command('update <alias> <provider> <model> <context-size> [capabilities]').description('update a model alias; omitted capabilities keep their current value').action((alias: string, provider: string, model: string, context: string, capabilities?: string) => withConfig(async (runtime, { setModel }) => {
   const config = await runtime.harness.getConfig();
   await setModel(runtime, alias, provider, model, context, capabilities ?? config.models?.[alias]?.capabilities?.join(',') ?? '', 'update');
 }));
-models.command('default <alias>').description('set the default model for new conversations').action((alias: string) => withRuntime(runtime => setDefaultModel(runtime, alias)));
-models.command('secondary <alias>').description('set the default model for new subagents').action((alias: string) => withRuntime(runtime => setDefaultModel(runtime, alias, true)));
-program.command('permission-default <mode>').description('set default permission mode').action((mode: string) => withRuntime(runtime => setDefaultPermission(runtime, mode)));
+models.command('default <alias>').description('set the default model for new conversations').action((alias: string) => withConfig((runtime, { setDefaultModel }) => setDefaultModel(runtime, alias)));
+models.command('secondary <alias>').description('set the default model for new subagents').action((alias: string) => withConfig((runtime, { setDefaultModel }) => setDefaultModel(runtime, alias, true)));
+program.command('permission-default <mode>').description('set default permission mode').action((mode: string) => withConfig((runtime, { setDefaultPermission }) => setDefaultPermission(runtime, mode)));
 const mcp = program.command('mcp').description('manage local MCP server configuration');
-mcp.command('list').action(() => withRuntime(async runtime => { writeTerminalOutput(`${await listMcpConfiguration(runtime)}\n`); }));
-mcp.command('add <name> <json-file>').action((name: string, path: string) => withRuntime(async runtime => { await writeMcpConfiguration(runtime, 'add', name, path); writeTerminalOutput(`MCP server ${name} added.\n`); }));
-mcp.command('update <name> <json-file>').action((name: string, path: string) => withRuntime(async runtime => { await writeMcpConfiguration(runtime, 'update', name, path); writeTerminalOutput(`MCP server ${name} updated.\n`); }));
-mcp.command('remove <name>').action((name: string) => withRuntime(async runtime => { await removeMcpConfiguration(runtime, name); writeTerminalOutput(`MCP server ${name} removed.\n`); }));
-mcp.command('test <name>').action((name: string) => withRuntime(async runtime => { writeTerminalOutput(`${await testMcpConfiguration(runtime, name)}\n`); }));
-mcp.command('auth <name>').description('authorize an MCP server in your browser').option('--no-browser', 'print the authorization URL without opening a browser').action((name: string, options: { browser: boolean }) => withRuntime(async runtime => {
+mcp.command('list').action(() => withMcp(async (runtime, { listMcpConfiguration }) => { writeTerminalOutput(`${await listMcpConfiguration(runtime)}\n`); }));
+mcp.command('add <name> <json-file>').action((name: string, path: string) => withMcp(async (runtime, { writeMcpConfiguration }) => { await writeMcpConfiguration(runtime, 'add', name, path); writeTerminalOutput(`MCP server ${name} added.\n`); }));
+mcp.command('update <name> <json-file>').action((name: string, path: string) => withMcp(async (runtime, { writeMcpConfiguration }) => { await writeMcpConfiguration(runtime, 'update', name, path); writeTerminalOutput(`MCP server ${name} updated.\n`); }));
+mcp.command('remove <name>').action((name: string) => withMcp(async (runtime, { removeMcpConfiguration }) => { await removeMcpConfiguration(runtime, name); writeTerminalOutput(`MCP server ${name} removed.\n`); }));
+mcp.command('test <name>').action((name: string) => withMcp(async (runtime, { testMcpConfiguration }) => { writeTerminalOutput(`${await testMcpConfiguration(runtime, name)}\n`); }));
+mcp.command('auth <name>').description('authorize an MCP server in your browser').option('--no-browser', 'print the authorization URL without opening a browser').action((name: string, options: { browser: boolean }) => withMcp(async (runtime, { authenticateMcpConfiguration }) => {
   await authenticateMcpConfiguration(runtime, name, { open: options.browser ? undefined : async () => false });
   writeTerminalOutput(`MCP server ${name} authorized.\n`);
 }));
-mcp.command('logout <name>').description('remove saved MCP authorization').action((name: string) => withRuntime(async runtime => { await resetMcpAuthentication(runtime, name); writeTerminalOutput(`MCP authorization removed: ${name}\n`); }));
+mcp.command('logout <name>').description('remove saved MCP authorization').action((name: string) => withMcp(async (runtime, { resetMcpAuthentication }) => { await resetMcpAuthentication(runtime, name); writeTerminalOutput(`MCP authorization removed: ${name}\n`); }));
 const plugins = program.command('plugins').description('manage local plugins and capabilities');
-plugins.action(() => withRuntime(async runtime => { writeTerminalOutput(await pluginAction(runtime.harness, 'list', []) + '\n'); }));
+plugins.action(() => withPlugins(async (runtime, { pluginAction }) => {
+  writeTerminalOutput(await pluginAction(runtime.harness, 'list', []) + '\n');
+}));
 for (const [spec, action] of [
   ['list', 'list'], ['info <id>', 'info'], ['install <source>', 'install'],
   ['enable <id>', 'enable'], ['disable <id>', 'disable'], ['remove <id>', 'remove'], ['reload', 'reload'],
-] as const) plugins.command(spec).action((...values: unknown[]) => withRuntime(async runtime => {
+] as const) plugins.command(spec).action((...values: unknown[]) => withPlugins(async (runtime, { resolvePluginSource, pluginAction }) => {
   const args = values.filter((value): value is string => typeof value === 'string');
   if (action === 'install') args[0] = resolvePluginSource(args[0]!, runtime.options.cwd);
   writeTerminalOutput(await pluginAction(runtime.harness, action, args) + '\n');
 }));
 plugins.command('mcp <action> <id> <server>').description('enable or disable a plugin MCP server')
-  .action((action: string, id: string, server: string) => withRuntime(async runtime => { writeTerminalOutput(await pluginAction(runtime.harness, 'mcp', [action, id, server]) + '\n'); }));
+  .action((action: string, id: string, server: string) => withPlugins(async (runtime, { pluginAction }) => {
+    writeTerminalOutput(await pluginAction(runtime.harness, 'mcp', [action, id, server]) + '\n');
+  }));
 plugins.command('capabilities [action] [id]').description('list, inspect or install a capability')
-  .action((action?: string, id?: string) => withRuntime(async runtime => {
+  .action((action?: string, id?: string) => withPlugins(async (runtime, { capabilityText, installCapabilityAndWait, pluginAction }) => {
     if (action === 'install' && id) {
       const abort = new AbortController(); const cancel = () => abort.abort();
       process.on('SIGINT', cancel); process.on('SIGTERM', cancel);
@@ -118,13 +130,13 @@ program.command('skills').description('inspect available skills').command('list'
   const skills = await runtime.harness.listWorkspaceSkills(runtime.options.cwd);
   writeTerminalOutput((skills.map(skill => `${skill.name} (${skill.source})${skill.description ? ` — ${skill.description}` : ''}`).join('\n') || 'No skills available.') + '\n');
 }));
-program.command('import-sessions').description('import recent Claude Code and Codex sessions').action(() => withRuntime(runImportSessionsCommand));
+program.command('import-sessions').description('import recent Claude Code and Codex sessions').action(() => withRuntime(async runtime => (await import('./session-import/command.js')).runImportSessionsCommand(runtime)));
 const sessions = program.command('sessions').description('manage saved conversations');
 function listOptions(cmd: Command): Command {
   return cmd.option('--all', 'list across every workspace').option('--archived', 'include archived conversations')
     .option('--limit <n>', 'show at most n conversations', parseLimit).option('--json', 'emit session summaries as JSON');
 }
-const printSessions = (options: { all?: boolean; archived?: boolean; limit?: number; json?: boolean }) => withRuntime(async runtime => {
+const printSessions = (options: { all?: boolean; archived?: boolean; limit?: number; json?: boolean }) => withSessions(async (runtime, { listSessions }) => {
   const json = options.json ?? program.opts()['json'];
   const output = `${await listSessions(runtime, { ...options, json })}\n`;
   if (json) process.stdout.write(output);
@@ -141,16 +153,16 @@ sessions.command('rename <id> <title>').description('rename a saved conversation
 }));
 sessions.command('fork <id>').description('fork a saved conversation')
   .option('--turn <n>', 'retain through this zero-based turn', parseTurn).option('--title <title>', 'title for the fork')
-  .action((id: string, options: { turn?: number; title?: string }) => withRuntime(async runtime => {
+  .action((id: string, options: { turn?: number; title?: string }) => withSessions(async (runtime, { forkSession }) => {
     writeTerminalOutput(`${await forkSession(runtime, id, { turnIndex: options.turn, title: options.title })}\n`);
   }));
 sessions.command('export <id> [path]').description('export a saved conversation as Markdown or a ZIP archive')
   .option('--zip', 'export a diagnostic ZIP archive')
-  .action((id: string, path: string | undefined, options: { zip?: boolean }) => withRuntime(async runtime => {
+  .action((id: string, path: string | undefined, options: { zip?: boolean }) => withSessions(async (runtime, { exportSessionZip, exportSessionMarkdown }) => {
     if (!options.zip && !path) throw new Error('A Markdown output path is required. Use --zip for an archive.');
     writeTerminalOutput(`${options.zip ? await exportSessionZip(runtime, id, path) : await exportSessionMarkdown(runtime, id, path!)}\n`);
   }));
-sessions.command('import <source> <path>').description('import a local codex or claude-code session').action((source: string, path: string) => withRuntime(async runtime => {
+sessions.command('import <source> <path>').description('import a local codex or claude-code session').action((source: string, path: string) => withSessions(async (runtime, { importSession }) => {
   if (source !== 'codex' && source !== 'claude-code') throw new Error('Import source must be codex or claude-code.');
   const result = await importSession(runtime, source, path);
   writeTerminalOutput(`${result.id}\t${result.status}\n`);
@@ -159,7 +171,7 @@ sessions.command('import <source> <path>').description('import a local codex or 
 program.action(async options => {
   if (options.setup) {
     if (options.prompt !== undefined || options.resume || options.continue || options.model || options.json || options.attach.length || options.waitBackground || options.plan || options.agent || options.agentFile.length || options.skillsDir.length || options.addDir.length || options.yolo) throw new Error('--setup cannot be combined with conversation options.');
-    await withRuntime(setup);
+    await withRuntime(async runtime => (await import('./setup.js')).setup(runtime));
     return;
   }
   if (options.continue && options.resume) throw new Error('Cannot combine --continue with --resume.');
@@ -183,30 +195,24 @@ program.action(async options => {
   if (!isHeadless && !process.stdout.isTTY) throw new Error('Interactive mode requires terminal stdout. Use -p for redirected output.');
   if (!isHeadless && options.waitBackground) throw new Error('--wait-background requires headless input');
   if (!isHeadless && options.json) throw new Error('--json requires headless input');
-  const runtime = new Runtime({ interactive: !isHeadless, cwd: options.cwd ?? process.cwd(), model: options.model, resume: options.resume, yolo: options.yolo, trust: options.trust, plan: options.plan, agent: options.agent, agentFiles: options.agentFile, skillDirs: options.skillsDir, additionalDirs: options.addDir, attachments: options.attach });
+  const runtime = await createRuntime({ interactive: !isHeadless, cwd: options.cwd ?? process.cwd(), model: options.model, resume: options.resume, yolo: options.yolo, trust: options.trust, plan: options.plan, agent: options.agent, agentFiles: options.agentFile, skillDirs: options.skillsDir, additionalDirs: options.addDir, attachments: options.attach });
   const forceExit = () => { process.stderr.write('Shutdown timed out\n'); process.exit(130); };
   try {
     if (options.continue) {
-      runtime.options.resume = await latestSessionId(runtime.harness, runtime.options.cwd);
+      runtime.options.resume = await (await import('./session-selection.js')).latestSessionId(runtime.harness, runtime.options.cwd);
       if (!runtime.options.resume) process.stderr.write('No saved conversation in this workspace; starting a new one.\n');
     }
     if (isHeadless) {
       await runtime.trust(async () => false);
-      process.exitCode = await headless(runtime, prompt, options.json === true, options.waitBackground === true);
-    } else await interactive(runtime);
+      process.exitCode = await (await import('./headless.js')).headless(runtime, prompt, options.json === true, options.waitBackground === true);
+    } else await (await import('./tui/app.js')).interactive(runtime);
   } finally {
     const timer = setTimeout(forceExit, 8000); timer.unref();
     try { await runtime.close(); }
     finally { clearTimeout(timer); }
   }
 });
-async function main(): Promise<void> {
-  const standaloneWorker = (globalThis as typeof globalThis & { __coderaiBunWorker?: string }).__coderaiBunWorker;
-  configureTextBuildWorkerRuntime(standaloneWorker ?? fileURLToPath(new URL('./text-build-worker.mjs', import.meta.url)));
-  await program.parseAsync();
-}
-
-void main().catch(error => {
+void program.parseAsync().catch(error => {
   const cancelled = error instanceof Error && error.name === 'AbortError';
   process.exitCode = cancelled ? 130 : 1;
   const message = cancelled ? 'Cancelled.' : error instanceof Error ? error.message : String(error);

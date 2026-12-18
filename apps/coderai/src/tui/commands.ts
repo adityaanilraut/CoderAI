@@ -7,7 +7,7 @@ import { showExperiments } from './experiments.js';
 import { showSettings } from './settings.js';
 import { saveTuiConfig } from './config.js';
 import { startSwarm } from './modes.js';
-import { parseTurn } from '../session-operations.js';
+import { parseTurn } from '../session-arguments.js';
 import { showImportSessions } from '../session-import/command.js';
 import { undoablePrompts } from './undo.js';
 import { identity } from '../identity.js';

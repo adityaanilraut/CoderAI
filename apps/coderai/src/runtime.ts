@@ -11,6 +11,8 @@ import {
   type CoderaiHarness, type Session, type Event, type ApprovalHandler, type QuestionHandler, type GoalSnapshot,
 } from '@coderai/sdk';
 
+export { configureTextBuildWorkerRuntime } from '@coderai/sdk';
+
 export class ModelSetupRequired extends Error {}
 type PromptDispatch = 'resume-goal' | ((session: Session, promptId: string, signal: AbortSignal) => Promise<unknown>);
 export interface RuntimeOptions {

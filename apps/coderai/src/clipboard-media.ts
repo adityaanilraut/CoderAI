@@ -9,11 +9,11 @@ type Result = { kind: 'file'; path: string } | { kind: 'image'; bytes: Buffer };
 type Runner = (command: string, args: string[]) => Promise<Buffer | undefined>;
 type NativeClipboard = { availableFormats?: () => string[]; getText?: () => Promise<string>; hasImage: () => boolean; getImageBinary: () => Promise<number[]> };
 
-function nativeClipboard(): NativeClipboard | undefined {
+async function nativeClipboard(): Promise<NativeClipboard | undefined> {
   try {
     if (process.platform === 'linux' && !process.env['DISPLAY'] && !process.env['WAYLAND_DISPLAY']) return;
     const require = createRequire(import.meta.url);
-    const bunBinding = (globalThis as typeof globalThis & { __coderaiBunClipboard?: string }).__coderaiBunClipboard;
+    const bunBinding = await globalThis.__coderaiBundledAssets?.clipboard?.();
     if (bunBinding) return require(bunBinding) as NativeClipboard;
     return require('@mariozechner/clipboard') as NativeClipboard;
   } catch { return undefined; }
@@ -62,8 +62,9 @@ function filePath(text: string): string | undefined {
 }
 
 /** Read a clipboard file or image on demand, without invoking a shell. */
-export async function readClipboardMedia(platform = process.platform, runner: Runner = run, native: NativeClipboard | undefined = runner === run ? nativeClipboard() : undefined): Promise<Result | undefined> {
+export async function readClipboardMedia(platform = process.platform, runner: Runner = run, native?: NativeClipboard): Promise<Result | undefined> {
   if (process.env['TERMUX_VERSION']) return;
+  if (native === undefined && runner === run) native = await nativeClipboard();
   let macImage: string | undefined;
   if (platform === 'darwin') {
     const output = await runner('osascript', ['-l', 'JavaScript', '-e', macScript]);
