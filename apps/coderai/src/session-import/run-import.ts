@@ -12,14 +12,13 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import lockfile from 'proper-lockfile';
 
+import { compactionThreshold } from '@coderai/agent-core-v2/agent/fullCompaction/threshold';
 import { effectiveModelAlias, type KimiConfig } from '@coderai/sdk';
 import { importedSessionDir, writeImportedSession, ensureSessionIndexEntry } from '@coderai/session-import';
 import { convertSession, DEFAULT_IMPORT_RATIO, findSessions, type SessionCandidate, type SessionSource } from '@coderai/session-import';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FALLBACK_CONTEXT_WINDOW = 131_072;
-const COMPACTION_TRIGGER_RATIO = 0.85;
-const RESERVED_CONTEXT_SIZE = 50_000;
 const CONTINUATION_MARGIN = 30_000;
 const ESTIMATE_UNDERCOUNT = 1.25;
 const MIN_IMPORT_BUDGET = 16_384;
@@ -108,10 +107,10 @@ export function importBudget(config: Pick<KimiConfig, 'defaultModel' | 'models' 
   const model = alias === undefined ? undefined : effectiveModelAlias(alias);
   const limit = Math.min(model?.maxInputSize ?? Infinity, model?.maxContextSize ?? Infinity);
   const contextWindow = Number.isFinite(limit) ? limit : FALLBACK_CONTEXT_WINDOW;
-  const reserved = config.loopControl?.reservedContextSize ?? RESERVED_CONTEXT_SIZE;
-  const threshold = Math.min(
-    contextWindow * (config.loopControl?.compactionTriggerRatio ?? COMPACTION_TRIGGER_RATIO),
-    reserved > 0 && reserved < contextWindow ? contextWindow - reserved : contextWindow,
+  const threshold = compactionThreshold(
+    contextWindow,
+    config.loopControl?.compactionTriggerRatio,
+    config.loopControl?.reservedContextSize,
   );
   const allowance = Math.max(MIN_IMPORT_BUDGET, (threshold - CONTINUATION_MARGIN) / ESTIMATE_UNDERCOUNT);
   return { contextWindow, tokenBudget: Math.floor(Math.min(contextWindow * DEFAULT_IMPORT_RATIO, allowance)) };

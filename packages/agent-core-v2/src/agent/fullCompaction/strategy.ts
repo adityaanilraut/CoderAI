@@ -2,11 +2,12 @@ import type { Message } from '@coderai/core/llm/message';
 import type { ProfileModelContext } from '#/agent/profile/profile';
 import type { CompactionSource } from './types';
 import { estimateTokensForMessage } from '#/llm-adapter/contract/tokens';
+import { compactionThreshold, DEFAULT_COMPACTION_RATIO } from './threshold';
 
 export interface CompactionConfig {
   triggerRatio: number;
   blockRatio: number;
-  reservedContextSize: number;
+  reservedContextSize?: number;
   maxCompactionPerTurn: number;
   maxOverflowCompactionAttempts: number;
   maxRecentMessages: number;
@@ -16,9 +17,8 @@ export interface CompactionConfig {
 }
 
 export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
-  triggerRatio: 0.85,
-  blockRatio: 0.85,
-  reservedContextSize: 50_000,
+  triggerRatio: DEFAULT_COMPACTION_RATIO,
+  blockRatio: DEFAULT_COMPACTION_RATIO,
   maxCompactionPerTurn: Infinity,
   maxOverflowCompactionAttempts: 3,
   maxRecentMessages: 4,
@@ -95,8 +95,7 @@ export class RuntimeCompactionStrategy implements CompactionStrategy {
       ...DEFAULT_COMPACTION_CONFIG,
       triggerRatio,
       blockRatio,
-      reservedContextSize:
-        model.reservedContextSize ?? DEFAULT_COMPACTION_CONFIG.reservedContextSize,
+      reservedContextSize: model.reservedContextSize,
     };
   }
 }
@@ -114,24 +113,13 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
   }
 
   shouldCompact(usedSize: number): boolean {
-    if (this.maxSize <= 0) return false;
-    return (
-      usedSize >= this.maxSize * this.config.triggerRatio ||
-      this.shouldUseReservedContext(usedSize)
-    );
+    const maxSize = this.maxSize;
+    return maxSize > 0 && usedSize >= compactionThreshold(maxSize, this.config.triggerRatio, this.config.reservedContextSize);
   }
 
   shouldBlock(usedSize: number): boolean {
-    if (this.maxSize <= 0) return false;
-    return (
-      usedSize >= this.maxSize * this.config.blockRatio ||
-      this.shouldUseReservedContext(usedSize)
-    );
-  }
-
-  private shouldUseReservedContext(usedSize: number): boolean {
-    const reservedSize = this.config.reservedContextSize;
-    return reservedSize > 0 && reservedSize < this.maxSize && usedSize + reservedSize >= this.maxSize;
+    const maxSize = this.maxSize;
+    return maxSize > 0 && usedSize >= compactionThreshold(maxSize, this.config.blockRatio, this.config.reservedContextSize);
   }
 
   computeCompactCount(messages: readonly Message[], source: CompactionSource): number {

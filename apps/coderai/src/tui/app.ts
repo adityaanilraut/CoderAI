@@ -234,7 +234,6 @@ export async function interactive(runtime: Runtime): Promise<void> {
       }
       if (event.type === 'compaction.completed') view.message('Context compaction completed.');
       else if (event.type === 'compaction.cancelled') view.message('Context compaction cancelled.');
-      else if (event.type === 'compaction.blocked') view.notice('Context compaction is blocked.', 'Use /context to inspect usage, /model to change models, or /new to start fresh.');
       if (observingTurn) return;
       activity.handle(event);
       switch (event.type) {
