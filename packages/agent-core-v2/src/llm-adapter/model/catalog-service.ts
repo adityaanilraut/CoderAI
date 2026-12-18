@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import { isRegistryCredential, parseKimiCodeCustomHeaders, readCustomRegistrySource } from '@coderai/oauth';
 import {
   apiKeyEnvMissingMessage,
@@ -268,13 +269,6 @@ export class ModelCatalog extends Disposable implements IModelCatalog {
         `Model "${id}" must define a wire-facing name in config.toml.`,
       );
     }
-    if (model.maxContextSize === undefined) {
-      throw new Error2(
-        CONFIG_INVALID_ERROR_CODE,
-        `Model "${id}" must define a positive max_context_size in config.toml.`,
-      );
-    }
-
     const detectedCapability = this.protocolRegistry.resolveCapability(
       protocol,
       wireName,
@@ -304,7 +298,7 @@ export class ModelCatalog extends Disposable implements IModelCatalog {
           alwaysThinking: declared.has('always_thinking'),
           adaptiveThinking: providerOptions?.adaptiveThinking,
         },
-        maxContextSize: model.maxContextSize,
+        maxContextSize: model.maxContextSize ?? DEFAULT_MODEL_CONTEXT_SIZE,
         maxInputSize: model.maxInputSize,
       },
       endpoint: {

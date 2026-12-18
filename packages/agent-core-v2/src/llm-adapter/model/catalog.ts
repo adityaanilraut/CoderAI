@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import { z } from 'zod';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
@@ -91,7 +92,7 @@ export function toProtocolModel(
     provider: model.providerName,
     model: model.id,
     display_name: model.displayName ?? model.spec.name,
-    max_context_size: model.spec.maxContextSize ?? 0,
+    max_context_size: model.spec.maxContextSize ?? DEFAULT_MODEL_CONTEXT_SIZE,
     capabilities: effectiveModelConfig(record, providerType ?? model.providerType).capabilities,
     support_efforts:
       model.spec.thinking?.supportEfforts === undefined
@@ -112,7 +113,7 @@ export function toProtocolModelFallback(
     provider: effective.provider ?? '',
     model: modelId,
     display_name: effective.displayName ?? effective.model ?? modelId,
-    max_context_size: effective.maxContextSize ?? 0,
+    max_context_size: effective.maxContextSize ?? DEFAULT_MODEL_CONTEXT_SIZE,
     capabilities: effective.capabilities,
     support_efforts: effective.supportEfforts,
     default_effort: effective.defaultEffort,

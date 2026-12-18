@@ -12,6 +12,7 @@ const scenarios = [
   { label: 'the default reserve leaves room for short conversations on a 64,000-token model', window: 64000, tokens: 16000, compact: false },
   { label: 'a 64,000-token model still compacts near its context limit', window: 64000, tokens: 56000, compact: true },
   { label: 'an explicit reserve still triggers early compaction', window: 64000, tokens: 16000, compact: true, config: '[loop_control]\nreserved_context_size = 50000\n' },
+  { label: 'a model without context metadata uses the 300,000-token default', tokens: 245000, compact: false },
 ];
 
 for (const { label, window, tokens, compact, config = '' } of scenarios) test(label, { timeout: 30000 }, async t => {
@@ -31,7 +32,8 @@ for (const { label, window, tokens, compact, config = '' } of scenarios) test(la
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   f.env.CODERAI_MODEL_BASE_URL = `http://127.0.0.1:${server.address().port}/v1`;
-  f.env.CODERAI_MODEL_MAX_CONTEXT_SIZE = String(window);
+  if (window === undefined) delete f.env.CODERAI_MODEL_MAX_CONTEXT_SIZE;
+  else f.env.CODERAI_MODEL_MAX_CONTEXT_SIZE = String(window);
   await writeFile(join(f.home, 'config.toml'), 'telemetry = false\n' + config);
   const first = await f.run(['--trust', '-p', 'Remember this initial task.', '--json']);
   assert.equal(first.code, 0, first.stderr);

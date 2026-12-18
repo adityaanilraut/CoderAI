@@ -1,6 +1,7 @@
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import type { Runtime } from '../runtime.js';
 import type { TerminalView } from './view.js';
-import { CHATGPT_CONTEXT_BUDGET, availableName, contextTokens, browseModelCatalog, unsavedModels } from '../model-catalog.js';
+import { availableName, contextTokens, browseModelCatalog, unsavedModels } from '../model-catalog.js';
 import { setModel } from '../config-commands.js';
 import { setup } from '../setup.js';
 
@@ -30,9 +31,9 @@ async function browseModels(runtime: Runtime, view: TerminalView, provider?: str
     if (!item) return '';
     const { model, provider: id } = item;
     const alias = availableName(model.id, config.models ?? {});
-    const budget = model.context ?? (config.providers[id]?.type === 'chatgpt' ? CHATGPT_CONTEXT_BUDGET : undefined);
+    const budget = model.context ?? DEFAULT_MODEL_CONTEXT_SIZE;
     for (;;) {
-      const value = await view.ask(`Save ${alias} and switch · context limit in tokens${!model.context && budget ? ' (estimate)' : ''}`, 'Enter save · Esc cancel', budget?.toString() ?? '');
+      const value = await view.ask(`Save ${alias} and switch · context limit in tokens${model.context === undefined ? ' (estimate)' : ''}`, 'Enter save · Esc cancel', String(budget));
       if (!value) return '';
       const size = contextTokens(value);
       if (Number.isSafeInteger(size) && size > 0) {

@@ -1,3 +1,4 @@
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import { ErrorCodes, KimiError } from '#/errors';
 
 import { parseBooleanEnv } from './resolve';
@@ -19,8 +20,6 @@ const DEFAULT_BASE_URL: Partial<Record<ProviderType, string>> = {
   kimi: 'https://api.moonshot.ai/v1',
   openai: 'https://api.openai.com/v1',
 };
-
-const DEFAULT_MAX_CONTEXT_SIZE = 262144;
 
 const DEFAULT_CAPABILITIES = ['image_in', 'thinking'];
 
@@ -84,7 +83,7 @@ export function applyEnvModelConfig(config: KimiConfig, env: Env = process.env):
   const maxContextRaw = trimmed(env['KIMI_MODEL_MAX_CONTEXT_SIZE']);
   const maxContextSize =
     maxContextRaw === undefined
-      ? DEFAULT_MAX_CONTEXT_SIZE
+      ? DEFAULT_MODEL_CONTEXT_SIZE
       : parsePositiveInt(maxContextRaw, 'KIMI_MODEL_MAX_CONTEXT_SIZE');
 
   const type = parseProviderType(trimmed(env['KIMI_MODEL_PROVIDER_TYPE']));

@@ -1,3 +1,5 @@
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
+
 import type { ModelCapability } from '#/llm-adapter/contract/capability';
 import type { ProviderType } from '#/llm-adapter/provider/provider';
 
@@ -193,7 +195,7 @@ function modelsDevEndpointRequired(entry: ModelsDevProviderEntry, wire: Provider
 
 export function modelsDevModelToCapability(model: ModelsDevModelEntry): ModelsDevModel | undefined {
   if (typeof model.id !== 'string' || model.id.length === 0) return undefined;
-  const context = model.limit?.context;
+  const context = model.limit?.context ?? DEFAULT_MODEL_CONTEXT_SIZE;
   if (typeof context !== 'number' || !Number.isInteger(context) || context <= 0) return undefined;
   if (!isUsableChatModel(model)) return undefined;
   const inputs = model.modalities?.input ?? [];

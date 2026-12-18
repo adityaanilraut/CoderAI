@@ -13,12 +13,12 @@ import { dirname, join } from 'node:path';
 import lockfile from 'proper-lockfile';
 
 import { compactionThreshold } from '@coderai/agent-core-v2/agent/fullCompaction/threshold';
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import { effectiveModelAlias, type KimiConfig } from '@coderai/sdk';
 import { importedSessionDir, writeImportedSession, ensureSessionIndexEntry } from '@coderai/session-import';
 import { convertSession, DEFAULT_IMPORT_RATIO, findSessions, type SessionCandidate, type SessionSource } from '@coderai/session-import';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const FALLBACK_CONTEXT_WINDOW = 131_072;
 const CONTINUATION_MARGIN = 30_000;
 const ESTIMATE_UNDERCOUNT = 1.25;
 const MIN_IMPORT_BUDGET = 16_384;
@@ -106,7 +106,7 @@ export function importBudget(config: Pick<KimiConfig, 'defaultModel' | 'models' 
   const alias = config.defaultModel === undefined ? undefined : config.models?.[config.defaultModel];
   const model = alias === undefined ? undefined : effectiveModelAlias(alias);
   const limit = Math.min(model?.maxInputSize ?? Infinity, model?.maxContextSize ?? Infinity);
-  const contextWindow = Number.isFinite(limit) ? limit : FALLBACK_CONTEXT_WINDOW;
+  const contextWindow = Number.isFinite(limit) ? limit : DEFAULT_MODEL_CONTEXT_SIZE;
   const threshold = compactionThreshold(
     contextWindow,
     config.loopControl?.compactionTriggerRatio,

@@ -27,7 +27,7 @@ test('a registry key stays scoped to catalog requests and refresh respects provi
     'max_context_size = 131072',
     '',
   ].join('\n'));
-  const entry = (id, api) => ({ id, name: id, api, type: 'openai', models: { fixture: { id: 'fixture' } } });
+  const entry = (id, api) => ({ id, name: id, api, type: 'openai', models: { fixture: { id: 'fixture', limit: { output: 4096 } } } });
   let catalog = { registered: entry('registered', inference) };
   const catalogAuth = [];
   const server = createServer((req, res) => {
@@ -50,6 +50,8 @@ test('a registry key stays scoped to catalog requests and refresh respects provi
   assert.equal(initial.providers.registered.source.apiKeyEnv, 'FIXTURE_REGISTRY_KEY');
   assert.equal(initial.providers.registered.api_key, undefined);
   assert.equal(initial.providers.registered.api_key_env, undefined);
+  assert.equal(initial.models['registered/fixture'].max_context_size, 300000);
+  assert.equal(initial.models['registered/fixture'].max_output_size, 4096);
   assert.equal(initial.default_model, 'manual');
 
   const missing = await f.run(['--trust', '-m', 'registered/fixture', '-p', 'Check registry credentials']);

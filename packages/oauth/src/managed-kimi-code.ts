@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 
 import { readApiErrorMessage } from './api-error';
 import { DEFAULT_KIMI_CODE_OAUTH_HOST } from './constants';
@@ -424,7 +425,7 @@ function toModelInfo(item: unknown): ManagedKimiCodeModelInfo | undefined {
   }
   const rawLimit = item['limit'];
   const limit = isRecord(rawLimit) ? rawLimit : undefined;
-  const contextLength = Number(limit?.['context']);
+  const contextLength = Number(limit?.['context'] ?? DEFAULT_MODEL_CONTEXT_SIZE);
   if (!Number.isInteger(contextLength) || contextLength <= 0) {
     throw new Error(`Kimi Code model "${item['id']}" must include a positive limit.context.`);
   }

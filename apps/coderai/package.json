@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@coderai/agent-core-v2": "workspace:*",
+    "@coderai/core": "workspace:*",
     "@coderai/oauth": "workspace:*",
     "@coderai/sdk": "workspace:*",
     "@coderai/pi-tui": "workspace:*",
