@@ -66,8 +66,8 @@ export class TurnActivity {
         this.retrying = true;
         if (!this.cancelled && !this.view.dialogOpen) this.view.setRetry(event);
         break;
-      case 'compaction.started': this.show('Compacting context'); break;
-      case 'compaction.completed': case 'compaction.cancelled': case 'compaction.blocked': this.waiting(); break;
+      case 'compaction.started': case 'compaction.blocked': this.show('Compacting context'); break;
+      case 'compaction.completed': case 'compaction.cancelled': this.waiting(); break;
     }
   }
 }

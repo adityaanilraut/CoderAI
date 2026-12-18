@@ -83,6 +83,10 @@ test('activity follows foreground tools and ignores subagents and open dialogs',
   view.dialogOpen = false;
   activity.handle({ ...main, type: 'tool.result', toolCallId: 'test' });
   assert.deepEqual(calls.at(-1), ['Working · Waiting for model', '']);
+  activity.handle({ ...main, type: 'compaction.blocked' });
+  assert.deepEqual(calls.at(-1), ['Compacting context', '']);
+  activity.handle({ ...main, type: 'compaction.completed' });
+  assert.deepEqual(calls.at(-1), ['Working · Waiting for model', '']);
   activity.handle({ ...main, type: 'assistant.delta', delta: 'done' });
   assert.deepEqual(calls.at(-1), ['Writing response', '']);
 });

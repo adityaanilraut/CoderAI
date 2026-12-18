@@ -242,7 +242,8 @@ test('imports clean interrupted writes, classify failures, skip missing folders 
 
 test('import budgets apply model overrides and structured truncation stays bounded', async t => {
   const config = { defaultModel: 'm', models: { m: { provider: 'p', model: 'm', maxContextSize: 200000, overrides: { maxInputSize: 100000 } } } };
-  assert.deepEqual(api.importBudget(config), { contextWindow: 100000, tokenBudget: 16384 });
+  assert.deepEqual(api.importBudget(config), { contextWindow: 100000, tokenBudget: 44000 });
+  assert.deepEqual(api.importBudget({ ...config, loopControl: { reservedContextSize: 50000 } }), { contextWindow: 100000, tokenBudget: 16384 });
   const history = { source: 'codex', sourcePath: '/source.jsonl', sourceId: 'x', metadata: {}, stats: {}, imageReferences: [], turns: Array.from({ length: 20 }, (_, i) => ({ id: `${i}`, user: `Question ${i}`, steps: [{ kind: 'assistant', text: `Answer ${i} ` + 'code '.repeat(800) }] })) };
   const result = api.renderHistory(history, { historyPath: '/attachments/history.jsonl', sourceCopy: { directory: '/attachments/source', folder: false, subagentRollouts: 0 } }, 3000, []);
   assert.ok(result.truncated); assert.ok(result.stats.omittedTurns > 0);
