@@ -2,7 +2,7 @@ import { connectChatGPT, disconnectChatGPT, readChatGPTAccount } from '@coderai/
 import chalk from 'chalk';
 import type { Runtime } from './runtime.js';
 import { ambientProviderCredentials, importProviders, refreshProviders, removeProvider, setDefaultModel, setModel, setProvider } from './config-commands.js';
-import { CHATGPT_CONTEXT_BUDGET, availableName, contextTokens, discoverProviderModels, liveCatalog, unsavedModels, type DiscoveredModel } from './setup-models.js';
+import { CHATGPT_CONTEXT_BUDGET, availableName, contextTokens, discoverProviderModels, browseModelCatalog, browseProviderModels, unsavedModels, type DiscoveredModel } from './model-catalog.js';
 import { terminalPrompt, SetupCancelled, singleLine, type Prompt, type SetupOption } from './setup-terminal.js';
 import { colors, loadTheme } from './tui/theme.js';
 import { compactPath } from './tui/welcome.js';
@@ -106,12 +106,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
       let models: DiscoveredModel[];
       autoBrowse = false;
       try {
-        models = await cancellable(async signal => {
-          if (provider.source?.['kind'] !== 'apiJson') return discover(provider, signal);
-          const [catalog] = await liveCatalog({ [providerID!]: provider }, signal);
-          if (!catalog || catalog.error) throw new Error(catalog?.error ?? 'No registry models available.');
-          return catalog.models;
-        });
+        models = await cancellable(signal => browseProviderModels(providerID, provider, signal, discover));
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') throw error;
         failure(error instanceof Error ? error.message : 'Could not load models.');
@@ -375,7 +370,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
         const missing = providers.filter(([id]) => !models.some(([, model]) => model.provider === id));
         const connected = providers.filter(([id]) => models.some(([, model]) => model.provider === id));
         if (connected.length) note('Checking for new models…');
-        const live = await cancellable(signal => liveCatalog(Object.fromEntries(connected), signal));
+        const live = await cancellable(signal => browseModelCatalog(Object.fromEntries(connected), { signal }));
         for (const entry of live) if (entry.error) failure(`${entry.provider} · ${entry.error} Saved models remain available.`);
         const available = unsavedModels(live, config.models ?? {});
         const options = [

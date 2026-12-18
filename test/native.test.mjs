@@ -46,6 +46,19 @@ function runStandalone(fixture, args) {
   });
 }
 
+test('standalone help and version work without a writable temp directory', { skip: !standaloneRequested }, async t => {
+  const f = await fixture(); t.after(f.cleanup);
+  const missing = join(f.root, 'missing', 'tmp');
+  Object.assign(f.env, { TMPDIR: missing, TMP: missing, TEMP: missing });
+  const help = await runStandalone(f, ['models', 'list', '--help']);
+  assert.equal(help.code, 0, help.stderr);
+  assert.match(help.stdout, /--saved/);
+  const version = await runStandalone(f, ['--version']);
+  assert.equal(version.code, 0, version.stderr);
+  assert.match(version.stdout, /^\d+\.\d+\.\d+/);
+  assert.equal(existsSync(missing), false);
+});
+
 test('standalone executable runs the engine and tools outside the checkout', { timeout: 60000, skip: !standaloneRequested && 'run bun run test:native to build and test the Bun executable' }, async t => {
   const f = await fixture(); t.after(f.cleanup);
   await checkToolScenario(args => runStandalone(f, args), f);

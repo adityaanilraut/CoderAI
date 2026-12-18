@@ -35,16 +35,28 @@ ${clipboard ? "import clipboard from './clipboard.node' with { type: 'file' };" 
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const dir = mkdtempSync(join(tmpdir(), 'coderai-bun-'));
-process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });
-const workerPath = join(dir, 'text-build-worker.mjs');
-writeFileSync(workerPath, new Uint8Array(await Bun.file(worker).arrayBuffer()));
-globalThis.__coderaiBunWorker = workerPath;
-${clipboard ? "const clipboardPath = join(dir, 'clipboard.node');\nwriteFileSync(clipboardPath, new Uint8Array(await Bun.file(clipboard).arrayBuffer()));\nglobalThis.__coderaiBunClipboard = clipboardPath;" : ''}
+let dir;
+function asset(source, name) {
+  let pending;
+  return () => pending ??= (async () => {
+    const bytes = await Bun.file(source).arrayBuffer();
+    if (!dir) {
+      dir = mkdtempSync(join(tmpdir(), 'coderai-bun-'));
+      process.once('exit', () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });
+    }
+    const destination = join(dir, name);
+    writeFileSync(destination, new Uint8Array(bytes));
+    return destination;
+  })();
+}
+globalThis.__coderaiBundledAssets = {
+  worker: asset(worker, 'text-build-worker.mjs'),
+  ${clipboard ? "clipboard: asset(clipboard, 'clipboard.node')," : ''}
+};
 await import('./main.cjs');
 `;
 await writeFile('dist-bun/entry.ts', entry);
-run(process.execPath, ['build', '--compile', 'dist-bun/entry.ts', '--outfile', join(out, executable)]);
+run(process.execPath, ['build', '--compile', '--format=esm', '--bytecode', '--bytecode-depth=2', 'dist-bun/entry.ts', '--outfile', join(out, executable)]);
 if (process.platform !== 'win32') await chmod(join(out, executable), 0o755);
 const zip = new ZipFile();
 zip.addFile(join(out, executable), executable, { mode: 0o100755 });

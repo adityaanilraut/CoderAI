@@ -1,3 +1,4 @@
+import type { MediaImage } from './image-codecs';
 import type { ContentPart } from '@coderai/core/llm/message';
 import type { ImageCompressEvent, ImageCropEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -144,7 +145,7 @@ export async function compressImageForModel(
   if (bytes.length > maxDecodeBytes) return finish('passthrough_guard', passthrough());
 
   try {
-    const image = await decodeToJimp(bytes, normalizedMime);
+    const image = await decodeImage(bytes, normalizedMime);
     const preferLossless = normalizedMime !== 'image/jpeg';
     const decodedWidth = image.width;
     const decodedHeight = image.height;
@@ -476,7 +477,7 @@ export async function cropImageForModel(
   }
 
   try {
-    const image = await decodeToJimp(bytes, normalizedMime);
+    const image = await decodeImage(bytes, normalizedMime);
     const originalWidth = image.width;
     const originalHeight = image.height;
 
@@ -614,8 +615,6 @@ export function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-type JimpImage = Awaited<ReturnType<(typeof import('jimp'))['Jimp']['fromBuffer']>>;
-
 interface EncodedImage {
   readonly data: Buffer;
   readonly mimeType: string;
@@ -629,20 +628,20 @@ interface EncodeOptions {
   readonly fallbackEdges: readonly number[];
 }
 
-async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<JimpImage> {
-  const { Jimp } = await import('jimp');
+async function decodeImage(bytes: Uint8Array, normalizedMime: string): Promise<MediaImage> {
+  const { MediaImage } = await import('./image-codecs');
   if (normalizedMime === 'image/webp') {
     const decoded = await decodeWebp(bytes);
-    return Jimp.fromBitmap({
+    return MediaImage.fromBitmap({
       data: Buffer.from(decoded.data.buffer, decoded.data.byteOffset, decoded.data.byteLength),
       width: decoded.width,
       height: decoded.height,
     });
   }
-  return Jimp.fromBuffer(Buffer.from(bytes));
+  return MediaImage.fromBuffer(Buffer.from(bytes));
 }
 
-async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promise<EncodedImage> {
+async function encodeWithinBudget(image: MediaImage, opts: EncodeOptions): Promise<EncodedImage> {
   const { preferLossless, byteBudget, fallbackEdges } = opts;
   let smallest: EncodedImage | null = null;
 
@@ -698,7 +697,7 @@ async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promis
   return smallest!;
 }
 
-function fitWithinEdge(image: JimpImage, edge: number): boolean {
+function fitWithinEdge(image: MediaImage, edge: number): boolean {
   const longest = Math.max(image.width, image.height);
   if (longest <= edge) return false;
   const factor = edge / longest;

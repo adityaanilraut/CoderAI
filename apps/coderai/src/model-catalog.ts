@@ -1,6 +1,6 @@
 import { chatGPTRequest } from '@coderai/agent-core-v2/llm-adapter/provider/chatgpt-auth';
 import { fetchCustomRegistry, readCustomRegistrySource } from '@coderai/oauth';
-import type { ProviderConfig } from '@coderai/sdk';
+import type { CoderaiHarness, ProviderConfig } from '@coderai/sdk';
 
 // ChatGPT model discovery may omit the context window.
 // This is an editable compaction budget, never a claim about the server limit.
@@ -147,38 +147,71 @@ export interface CatalogEntry {
   error?: string;
 }
 
-// Fetch each registry once per browse, without applying registry replacements.
-// Only an explicit registry refresh should rewrite a user's configuration.
-export async function liveCatalog(providers: Record<string, ProviderConfig>, signal?: AbortSignal): Promise<CatalogEntry[]> {
-  const registries = new Map<string, ReturnType<typeof fetchCustomRegistry>>();
-  return Promise.all(Object.entries(providers).flatMap(([id, provider]) => {
-    if (id.startsWith('__') || provider.oauth || ['vertexai', 'bedrock'].includes(provider.type) || provider.modelSource === 'static') return [];
-    return [load(id, provider)];
-  }));
+type DiscoverModels = typeof discoverProviderModels;
+type RegistryRequests = Map<string, ReturnType<typeof fetchCustomRegistry>>;
 
-  async function load(id: string, provider: ProviderConfig): Promise<CatalogEntry> {
-    const source = readCustomRegistrySource(provider);
+export async function browseProviderModels(
+  id: string,
+  provider: ProviderConfig,
+  signal?: AbortSignal,
+  discover: DiscoverModels = discoverProviderModels,
+  registries: RegistryRequests = new Map(),
+): Promise<DiscoveredModel[]> {
+  const source = readCustomRegistrySource(provider);
+  if (!source) return discover(provider, signal);
+  try {
+    const key = JSON.stringify(source);
+    const pending = registries.get(key) ?? fetchCustomRegistry(source, { signal });
+    registries.set(key, pending);
+    const entry = (await pending)[id];
+    if (!entry || entry.type !== provider.type || entry.api.replace(/\/$/, '') !== provider.baseUrl?.replace(/\/$/, '')) {
+      throw new Error('Registry provider changed.');
+    }
+    return Object.values(entry.models).map(model => ({
+      id: model.id,
+      name: model.name,
+      context: positive(model.limit?.context),
+      capabilities: [
+        ...(model.reasoning ? ['thinking'] : []),
+        ...(model.modalities?.input ?? []).filter(value => ['image', 'audio', 'video'].includes(value)).map(value => value + '_in'),
+      ],
+    }));
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error('Check registry access or run providers refresh.');
+  }
+}
+
+export async function browseModelCatalog(providers: Record<string, ProviderConfig>, {
+  signal,
+  providerId,
+  exclude,
+}: { signal?: AbortSignal; providerId?: string; exclude?: ReadonlySet<string> } = {}): Promise<CatalogEntry[]> {
+  const registries: RegistryRequests = new Map();
+  const eligible = Object.entries(providers).filter(([id, provider]) =>
+    (providerId === undefined || id === providerId) && !exclude?.has(id) && !id.startsWith('__') &&
+    !provider.oauth && !['vertexai', 'bedrock'].includes(provider.type) && provider.modelSource !== 'static');
+  return Promise.all(eligible.map(async ([id, provider]) => {
     try {
-      if (!source) return { provider: id, models: await discoverProviderModels(provider, signal) };
-      const key = JSON.stringify(source);
-      const pending = registries.get(key) ?? fetchCustomRegistry(source, { signal });
-      registries.set(key, pending);
-      const entry = (await pending)[id];
-      if (!entry || entry.type !== provider.type || entry.api.replace(/\/$/, '') !== provider.baseUrl?.replace(/\/$/, '')) {
-        throw new Error('Registry provider changed.');
-      }
-      return { provider: id, models: Object.values(entry.models).map(model => ({
-        id: model.id, name: model.name, context: positive(model.limit?.context),
-        capabilities: [
-          ...(model.reasoning ? ['thinking'] : []),
-          ...(model.modalities?.input ?? []).filter(value => ['image', 'audio', 'video'].includes(value)).map(value => value + '_in'),
-        ],
-      })) };
+      const models = await browseProviderModels(id, provider, signal, discoverProviderModels, registries);
+      return { provider: id, models };
     } catch (error) {
       if (signal?.aborted) throw error;
-      return { provider: id, models: [], error: source ? 'Check registry access or run providers refresh.' : error instanceof Error ? error.message : 'Discovery failed.' };
+      return { provider: id, models: [], error: error instanceof Error ? error.message : 'Discovery failed.' };
     }
-  }
+  }));
+}
+
+export async function refreshModelCatalog(harness: Pick<CoderaiHarness, 'getConfig' | 'refreshProviderModels'>) {
+  const refresh = await harness.refreshProviderModels();
+  const { providers, models } = await harness.getConfig();
+  const checked = new Set([
+    ...refresh.changed.map(item => item.provider_id),
+    ...refresh.unchanged,
+    ...refresh.failed.map(item => item.provider),
+  ]);
+  const live = await browseModelCatalog(providers, { exclude: checked });
+  return { refresh, live, models: models ?? {} };
 }
 
 export function unsavedModels(catalog: CatalogEntry[], saved: Record<string, { provider: string; model: string }>) {

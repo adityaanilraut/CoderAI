@@ -2,7 +2,7 @@ import { loadTuiConfig } from './config.js';
 import chalk from 'chalk';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_THEME, highlight, supportsLanguage, type Theme } from 'cli-highlight';
+import { highlightCode } from './code-highlight.js';
 import type { EditorTheme, MarkdownTheme, RgbColor, TerminalColors } from '@coderai/pi-tui';
 
 const palettes = {
@@ -111,18 +111,17 @@ export const editorTheme: EditorTheme = {
   borderColor: accent,
   selectList: { selectedPrefix: accent, selectedText: accent, description: muted, scrollInfo: muted, noMatch: muted },
 };
+const success = (text: string) => chalk.hex(colors.success)(text);
+const warning = (text: string) => chalk.hex(colors.warning)(text);
+const codeStyles = {
+  keyword: accent, built_in: accent, type: accent, title: accent, name: accent, tag: accent,
+  attr: accent, section: accent, meta: accent, string: success, regexp: success, addition: success,
+  number: warning, literal: warning, symbol: warning, comment: muted, quote: muted,
+  deletion: (text: string) => chalk.hex(colors.error)(text),
+};
 export const markdownTheme: MarkdownTheme = {
   heading: s => accent(chalk.bold(s)), link: accent, linkUrl: muted, code: s => chalk.hex(colors.warning)(s),
   codeBlock: s => s, codeBlockBorder: muted, quote: muted, quoteBorder: muted, hr: muted, listBullet: accent,
   bold: s => chalk.bold(s), italic: s => chalk.italic(s), strikethrough: s => chalk.strikethrough(s), underline: s => chalk.underline(s),
-  highlightCode: (code, language) => {
-    const theme: Theme = Object.fromEntries(Object.keys(DEFAULT_THEME).map(key => [key, (text: string) => text]));
-    for (const key of ['keyword', 'built_in', 'type', 'title', 'name', 'tag', 'attr', 'section', 'meta'] as const) theme[key] = accent;
-    for (const key of ['string', 'regexp', 'addition'] as const) theme[key] = text => chalk.hex(colors.success)(text);
-    for (const key of ['number', 'literal', 'symbol'] as const) theme[key] = text => chalk.hex(colors.warning)(text);
-    theme.comment = muted; theme.quote = muted; theme.deletion = text => chalk.hex(colors.error)(text);
-    const normalized = language?.trim().toLowerCase();
-    try { return highlight(code, { language: normalized && supportsLanguage(normalized) ? normalized : 'text', ignoreIllegals: true, theme }).split('\n'); }
-    catch { return code.split('\n'); }
-  },
+  highlightCode: (code, language) => highlightCode(code, language, codeStyles),
 };

@@ -1,6 +1,6 @@
 import type { Runtime } from '../runtime.js';
 import type { TerminalView } from './view.js';
-import { CHATGPT_CONTEXT_BUDGET, availableName, contextTokens, liveCatalog, unsavedModels } from '../setup-models.js';
+import { CHATGPT_CONTEXT_BUDGET, availableName, contextTokens, browseModelCatalog, unsavedModels } from '../model-catalog.js';
 import { setModel } from '../config-commands.js';
 import { setup } from '../setup.js';
 
@@ -14,9 +14,8 @@ const livePrefix = '\0live:';
 
 async function browseModels(runtime: Runtime, view: TerminalView, provider?: string) {
   const config = await runtime.harness.getConfig({ reload: true });
-  const providers = provider ? (config.providers[provider] ? { [provider]: config.providers[provider] } : {}) : config.providers;
   view.setStatus?.('Checking for new models…');
-  const catalog = await liveCatalog(providers);
+  const catalog = await browseModelCatalog(config.providers, { providerId: provider });
   for (const entry of catalog) {
     if (entry.error) view.notice?.(`${entry.provider} · ${entry.error}`, 'Saved models remain available.');
   }
