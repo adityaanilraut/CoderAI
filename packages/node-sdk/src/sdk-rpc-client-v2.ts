@@ -431,6 +431,8 @@ export interface SDKRpcClientV2Options {
   readonly skillDirs?: readonly string[];
   readonly agentFiles?: readonly string[];
   readonly nonInteractive?: boolean;
+  readonly skipUserMcp?: boolean;
+  readonly disabledTools?: readonly string[];
   readonly telemetry?: TelemetryClient;
   readonly onOAuthRefresh?: (outcome: OAuthRefreshOutcome) => void;
   readonly sshPassword?: KimiSshPasswordOptions;
@@ -567,6 +569,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           skillDirs: options.skillDirs,
           agentFiles: this.explicitAgentFiles,
           nonInteractive: options.nonInteractive,
+          skipUserMcp: options.skipUserMcp,
+          disabledTools: options.disabledTools,
           uiCapabilities: options.uiCapabilities,
         },
       },

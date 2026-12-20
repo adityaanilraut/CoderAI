@@ -24,6 +24,7 @@ export type RawUsage = {
   input_tokens?: number;
   output_tokens?: number;
   input_tokens_details?: { cached_tokens?: number } | null;
+  output_tokens_details?: { reasoning_tokens?: number } | null;
 };
 
 type RawObject = Record<string, unknown>;
@@ -275,11 +276,15 @@ function parseUsage(usage: RawObject | null | undefined): Partial<TokenUsage> | 
   const outputTokens = readNumberField(usage, 'output_tokens') ?? 0;
   const details = readObjectField(usage, 'input_tokens_details');
   const cached = details === undefined ? undefined : readNumberField(details, 'cached_tokens');
+  const outputDetails = readObjectField(usage, 'output_tokens_details');
+  const reasoning =
+    outputDetails === undefined ? undefined : readNumberField(outputDetails, 'reasoning_tokens');
   return {
     inputOther: inputTokens - (cached ?? 0),
     output: outputTokens,
     inputCacheRead: cached,
     inputCacheCreation: 0,
+    ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
     raw: usage,
   };
 }

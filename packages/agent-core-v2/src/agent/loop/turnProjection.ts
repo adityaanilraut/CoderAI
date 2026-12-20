@@ -1043,11 +1043,13 @@ function createStepState(number: number, signal: AbortSignal, uuid: string = ran
 }
 
 function mergeUsage(base: TokenUsage | undefined, patch: Partial<TokenUsage>): TokenUsage {
+  const reasoningTokens = patch.reasoningTokens ?? base?.reasoningTokens;
   return {
     inputOther: patch.inputOther ?? base?.inputOther ?? 0,
     output: patch.output ?? base?.output ?? 0,
     inputCacheRead: patch.inputCacheRead ?? base?.inputCacheRead,
     inputCacheCreation: patch.inputCacheCreation ?? base?.inputCacheCreation ?? 0,
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
   };
 }
 

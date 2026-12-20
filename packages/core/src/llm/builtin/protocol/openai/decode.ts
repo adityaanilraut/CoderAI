@@ -30,6 +30,7 @@ export type RawUsage = {
   completion_tokens?: number;
   cached_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number } | null;
+  completion_tokens_details?: { reasoning_tokens?: number } | null;
 };
 
 export type RawStreamToolCallDelta = {
@@ -191,11 +192,13 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
   }
   const promptTokens = usage.prompt_tokens ?? 0;
   const cached = usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
   return {
     inputOther: promptTokens - (cached ?? 0),
     output: usage.completion_tokens ?? 0,
     inputCacheRead: cached,
     inputCacheCreation: 0,
+    ...(typeof reasoning === 'number' ? { reasoningTokens: reasoning } : {}),
     raw: usage as Record<string, unknown>,
   };
 }

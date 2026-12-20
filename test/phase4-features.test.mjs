@@ -228,7 +228,7 @@ test('real CLI: skill activation and default print steer dispatch through the en
   const events = skill.stdout.trim().split('\n').map(line => JSON.parse(line));
   assert.ok(events.some(event => event.type === 'skill.activated' && event.skillName === 'phase4-review'));
   assert.ok(f.requests.some(request => JSON.stringify(request.messages).includes('PHASE4_SKILL_INSTRUCTIONS')));
-  const steer = await f.run(['--trust', '--yolo', '-p', 'SCENARIO background-short', '--json']);
+  const steer = await f.run(['--trust', '--yolo', '-p', 'SCENARIO background-short', '--json'], '', { env: { ...f.env, CODERAI_HEADLESS_ALL_TOOLS: '1' } });
   assert.equal(steer.code, 0, steer.stderr);
   const streamed = steer.stdout.trim().split('\n').map(line => JSON.parse(line));
   assert.ok(streamed.filter(event => event.type === 'turn.ended' && event.agentId === 'main').length >= 2);

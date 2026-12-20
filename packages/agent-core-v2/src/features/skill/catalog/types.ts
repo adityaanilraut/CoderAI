@@ -77,7 +77,7 @@ export interface SkillCatalog {
   registerVariants(skills: readonly SkillDefinition[], options?: { readonly replace?: boolean }): void;
   getSkillRoots(): readonly string[];
   getSkippedByPolicy(): readonly SkippedSkill[];
-  getModelSkillListing(): string;
+  getModelSkillListing(options?: { readonly sources?: readonly SkillSource[] }): string;
 }
 
 export function normalizeSkillName(name: string): string {

@@ -34,7 +34,7 @@ test('real PTY: live todo cards update, expand through /todos, complete and clea
 
 test('real PTY: resumed todos use cards and a new session clears the pinned list', { timeout: 35000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
-  const seed = await f.run(['--trust', '-p', 'SCENARIO ui-todos']);
+  const seed = await f.run(['--trust', '-p', 'SCENARIO ui-todos'], '', { env: { ...f.env, CODERAI_HEADLESS_ALL_TOOLS: '1' } });
   assert.equal(seed.code, 0, seed.stderr);
   const result = await terminal(f, [
     { wait: 'Idle', send: '/todos\r' },

@@ -41,18 +41,20 @@ import {
 const MS_PER_SECOND = 1000;
 
 const BACKGROUND_GUIDANCE =
-  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Set `disable_timeout=true` only when the task should run without a timeout. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskOutput` only for a non-blocking snapshot, and `TaskStop` only to cancel.';
-
-const NO_BACKGROUND_GUIDANCE =
-  'Background execution is disabled for this agent. Do not set `run_in_background=true`.';
+  ' Long-running: `run_in_background=true` + `description`.';
 
 const TIMEOUT_MOVES_TO_BACKGROUND =
-  'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is moved to the background instead of being killed, and you are notified when it completes. The user can also move a running foreground command to the background at any time.';
+  'Timeouts move to bg.';
 
 const TIMEOUT_KILLS_WITH_BACKGROUND =
-  'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is killed. The user can also move a running foreground command to the background at any time.';
+  'Timeouts kill.';
 
-const TIMEOUT_KILLS = 'Set `timeout` for possibly long-running commands. A command that hits its timeout is killed.';
+const TIMEOUT_KILLS = 'Timeouts kill.';
+
+const BASH_SCHEMA_FULL = toInputJsonSchema(BashInputSchema);
+const BASH_SCHEMA_FOREGROUND = toInputJsonSchema(BashInputSchema, {
+  omit: ['description', 'run_in_background', 'disable_timeout'],
+});
 
 function timeoutCapS(isBackground: boolean): number {
   return isBackground ? MAX_BACKGROUND_TIMEOUT_S : MAX_TIMEOUT_S;
@@ -74,7 +76,9 @@ async function disposeProcess(proc: IHostProcess): Promise<void> {
 export class BashTool implements IBashTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Bash' as const;
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(BashInputSchema);
+  get parameters(): Record<string, unknown> {
+    return this.allowBackground() ? BASH_SCHEMA_FULL : BASH_SCHEMA_FOREGROUND;
+  }
 
   constructor(
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
@@ -113,7 +117,7 @@ export class BashTool implements IBashTool {
         : this.autoBackgroundOnTimeout()
           ? TIMEOUT_MOVES_TO_BACKGROUND
           : TIMEOUT_KILLS_WITH_BACKGROUND,
-      BACKGROUND_GUIDANCE: allowBackground ? BACKGROUND_GUIDANCE : NO_BACKGROUND_GUIDANCE,
+      BACKGROUND_GUIDANCE: allowBackground ? BACKGROUND_GUIDANCE : '',
     });
   }
 

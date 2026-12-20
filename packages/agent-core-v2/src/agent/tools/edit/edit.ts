@@ -3,28 +3,32 @@ import { z } from 'zod';
 import { createDecorator } from '#/_base/di/instantiation';
 import { type AgentTool } from '#/tool/toolContract';
 
-export const EditInputSchema = z.object({
-  path: z
-    .string()
-    .describe(
-      'Path to the text file to edit. Relative paths resolve against the working directory; a path outside the working directory must be absolute.',
-    ),
-  old_string: z
-    .string()
-    .min(1)
-    .describe(
-      'Exact content to replace from the Read output view, without the line-number prefix. Use LF for pure CRLF files; use actual \\r escapes where Read shows \\r.',
-    ),
-  new_string: z
-    .string()
-    .describe(
-      'Replacement text in the same Read output view. LF is written back as CRLF only for pure CRLF files.',
-    ),
-  replace_all: z
-    .boolean()
-    .optional()
-    .describe('Set true only when every occurrence of old_string should be replaced.'),
+export const EditItemSchema = z.object({
+  path: z.string(),
+  old_string: z.string().min(1),
+  new_string: z.string(),
+  replace_all: z.boolean().optional(),
 });
+
+export type EditItem = z.infer<typeof EditItemSchema>;
+
+export const EditInputSchema = z
+  .object({
+    path: z.string().optional(),
+    old_string: z.string().min(1).optional(),
+    new_string: z.string().optional(),
+    replace_all: z.boolean().optional(),
+    edits: z.array(EditItemSchema).min(1).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.edits !== undefined) return;
+    if (val.path === undefined || val.old_string === undefined || val.new_string === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide either edits:[...] or path, old_string, and new_string.',
+      });
+    }
+  });
 
 export type EditInput = z.infer<typeof EditInputSchema>;
 

@@ -134,15 +134,17 @@ export class InMemorySkillCatalog implements SkillCatalog {
     return rendered.length === 0 ? 'No skills' : rendered;
   }
 
-  getModelSkillListing(): string {
+  getModelSkillListing(options?: { readonly sources?: readonly SkillSource[] }): string {
     const lines = ['DISREGARD any earlier skill listings. Current available skills:'];
-    const listing = renderGroupedSkills(
-      this.listInvocableSkills().filter((skill) => skill.metadata.isSubSkill !== true),
-      formatModelSkill,
-    );
+    const invocable = this.listInvocableSkills().filter((skill) => skill.metadata.isSubSkill !== true);
+    const filtered =
+      options?.sources === undefined
+        ? invocable
+        : invocable.filter((skill) => options.sources!.includes(skill.source));
+    const listing = renderGroupedSkills(filtered, formatModelSkill);
     if (listing.length > 0) {
       lines.push(listing);
-      if (this.roots.length > 0) {
+      if (options?.sources === undefined && this.roots.length > 0) {
         lines.push('### Skill roots', ...this.roots.map((root) => `- \`${root}\``));
       }
     }

@@ -24,6 +24,8 @@ export interface HostArgs {
   readonly displayName?: string;
   readonly replyStyleGuide?: string;
   readonly nonInteractive?: boolean;
+  readonly skipUserMcp?: boolean;
+  readonly disabledTools?: readonly string[];
   readonly uiCapabilities?: readonly HostUiCapability[];
 }
 
@@ -34,6 +36,8 @@ export interface HostArgsInput {
   readonly displayName?: string;
   readonly replyStyleGuide?: string;
   readonly nonInteractive?: boolean;
+  readonly skipUserMcp?: boolean;
+  readonly disabledTools?: readonly string[];
   readonly uiCapabilities?: readonly HostUiCapability[];
 }
 
@@ -45,6 +49,8 @@ export function resolveHostArgs(input: HostArgsInput | undefined): HostArgs {
     displayName: input?.displayName,
     replyStyleGuide: input?.replyStyleGuide,
     nonInteractive: input?.nonInteractive,
+    skipUserMcp: input?.skipUserMcp,
+    disabledTools: input?.disabledTools,
     uiCapabilities: input?.uiCapabilities,
   };
 }

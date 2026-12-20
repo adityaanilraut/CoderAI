@@ -69,7 +69,9 @@ export class GrepTool implements IGrepTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Grep' as const;
   readonly description = GREP_DESCRIPTION;
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(GrepInputSchema);
+  readonly parameters: Record<string, unknown> = toInputJsonSchema(GrepInputSchema, {
+    omit: ['-n', '-A', '-B', 'offset', 'include_ignored'],
+  });
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,

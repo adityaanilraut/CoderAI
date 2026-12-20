@@ -109,7 +109,7 @@ const WINDOWS_NOTES =
 export const DEFAULT_PRODUCT_NAME = 'CoderAI';
 
 export const DEFAULT_REPLY_STYLE_GUIDE =
-  "Your text replies render as Markdown in the user's terminal. Keep structure light and shallow — deep nesting, large tables, and heavy headings read poorly there. Cite code locations as `path/to/file.ts:42` so the user can navigate to them. Do not use emoji unless the user does first or asks for it.";
+  'Cite paths concisely (no extra calls for line numbers); no emoji.';
 
 export const NOTIFY_USER_GUIDANCE =
   'When `NotifyUser` is available, use it proactively to keep the end user informed while you work: for a multi-step task, send an early update describing your approach, then report meaningful findings, phase conclusions, long waits, and blockers.';
@@ -181,14 +181,14 @@ export function systemPromptVars(
     cwd_listing: context.cwdListing ?? '',
     agents_md: agentsMd,
     agents_section:
-      agentsMd.length > 0 || options.readOnly !== true
-        ? renderPrompt(PROJECT_INFORMATION_SECTION, {
+      agentsMd.length > 0
+        ? `\n\n${renderPrompt(PROJECT_INFORMATION_SECTION, {
             agents_md: agentsMd,
             agents_md_update:
               options.readOnly === true
                 ? ''
                 : ' If you change anything an `AGENTS.md` documents, update that `AGENTS.md` to match.',
-          })
+          })}`
         : '',
     additional_dirs_info: additionalDirsInfo,
     additional_dirs_section:
