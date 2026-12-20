@@ -18,6 +18,7 @@ type PromptDispatch = 'resume-goal' | ((session: Session, promptId: string, sign
 export interface RuntimeOptions {
   cwd: string;
   interactive?: boolean;
+  disabledTools?: readonly string[];
   home?: string;
   model?: string;
   resume?: string;
@@ -79,7 +80,7 @@ export class Runtime {
   constructor(readonly options: RuntimeOptions) {
     const home = validateHome(options.home ?? homePath());
     prepareEnvironment(home);
-    this.harness = createCoderaiHarness({ homeDir: home, configPath: join(home, 'config.toml'), identity, uiMode: options.interactive ? 'terminal' : 'print', uiCapabilities: options.interactive ? ['update_panel', 'open_url'] : [], skillDirs: options.skillDirs?.map(path => resolve(options.cwd, path)), agentFiles: options.agentFiles?.map(path => resolve(options.cwd, path)) });
+    this.harness = createCoderaiHarness({ homeDir: home, configPath: join(home, 'config.toml'), identity, uiMode: options.interactive ? 'terminal' : 'print', skipUserMcp: !options.interactive, disabledTools: options.disabledTools, uiCapabilities: options.interactive ? ['update_panel', 'open_url'] : [], skillDirs: options.skillDirs?.map(path => resolve(options.cwd, path)), agentFiles: options.agentFiles?.map(path => resolve(options.cwd, path)) });
   }
   async validateModel(alias?: string): Promise<void> {
     if (/^(true|1|yes|on)$/i.test(process.env['KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT']?.trim() ?? '')) throw new Error('Background retention is not supported in this host. Set KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT=false.');

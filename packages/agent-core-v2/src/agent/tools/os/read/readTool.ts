@@ -219,7 +219,9 @@ export class ReadTool implements IReadTool {
       MAX_CHARS: limits.maxChars,
     });
   }
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadInputSchema);
+  readonly parameters: Record<string, unknown> = toInputJsonSchema(ReadInputSchema, {
+    omit: ['column_offset'],
+  });
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,

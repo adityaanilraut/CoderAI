@@ -108,7 +108,7 @@ const dateChangeInjection = fromCallback(({
       const baseline = pickDisclosureBaseline<DateDisclosure>(lastDisclosure, seed);
       if (baseline !== undefined && baseline.localDate !== current.localDate) {
         return {
-          content: `The date has changed. Today's date is now ${current.localDate}, in the local client machine's timezone (${current.timeZone}). Rely on this reminder over any earlier date statement for the current date. DO NOT mention this to the user explicitly.`,
+          content: `Date changed: ${current.localDate} (${current.timeZone}). Use this date; do not mention.`,
           disclosure: {
             kind: 'date',
             renderGeneration,
@@ -125,7 +125,7 @@ const dateChangeInjection = fromCallback(({
         });
       }
       return {
-        content: `Today's date is ${current.localDate}, in the local client machine's timezone (${current.timeZone}). The current date is restated in a reminder whenever it changes; rely on the latest such reminder for the current date. DO NOT mention this to the user explicitly.`,
+        content: `Date: ${current.localDate} (${current.timeZone}). Do not mention.`,
         disclosure: {
           kind: 'date',
           renderGeneration,

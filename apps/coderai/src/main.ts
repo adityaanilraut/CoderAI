@@ -195,7 +195,31 @@ program.action(async options => {
   if (!isHeadless && !process.stdout.isTTY) throw new Error('Interactive mode requires terminal stdout. Use -p for redirected output.');
   if (!isHeadless && options.waitBackground) throw new Error('--wait-background requires headless input');
   if (!isHeadless && options.json) throw new Error('--json requires headless input');
-  const runtime = await createRuntime({ interactive: !isHeadless, cwd: options.cwd ?? process.cwd(), model: options.model, resume: options.resume, yolo: options.yolo, trust: options.trust, plan: options.plan, agent: options.agent, agentFiles: options.agentFile, skillDirs: options.skillsDir, additionalDirs: options.addDir, attachments: options.attach });
+  const isGoalPrompt = /^\/goal(?:\s|$)/.test(prompt.trim());
+  const isSkillPrompt = /^\/skill:|\s\/[^\s/]+/.test(prompt);
+  const mentionsMedia = /\.(?:png|jpe?g|gif|webp|bmp|tiff?|mp3|wav|m4a|ogg|flac|aac|mp4|mov|mkv|webm|avi)\b/i.test(prompt);
+  const backgroundEnabled = options.waitBackground === true || Boolean(process.env['KIMI_CODE_BACKGROUND_PRINT_BACKGROUND_MODE']?.trim());
+  const disabledTools =
+    isHeadless && !options.resume && !options.continue && !options.agent && process.env['CODERAI_HEADLESS_ALL_TOOLS'] !== '1'
+      ? [
+          'TodoList',
+          'AskUserQuestion',
+          'Agent',
+          'AgentSwarm',
+          'NotifyUser',
+          'CronCreate',
+          'CronList',
+          'CronDelete',
+          'FetchURL',
+          'WaitFor',
+          ...(backgroundEnabled ? [] : ['TaskList', 'TaskOutput', 'TaskStop']),
+          ...(options.plan ? [] : ['ExitPlanMode']),
+          ...(isGoalPrompt ? [] : ['CreateGoal', 'GetGoal', 'UpdateGoal', 'SetGoalBudget']),
+          ...(isSkillPrompt || options.skillsDir.length ? [] : ['Skill']),
+          ...(options.attach.length || mentionsMedia ? [] : ['ReadMediaFile']),
+        ]
+      : undefined;
+  const runtime = await createRuntime({ interactive: !isHeadless, disabledTools, cwd: options.cwd ?? process.cwd(), model: options.model, resume: options.resume, yolo: options.yolo, trust: options.trust, plan: options.plan, agent: options.agent, agentFiles: options.agentFile, skillDirs: options.skillsDir, additionalDirs: options.addDir, attachments: options.attach });
   const forceExit = () => { process.stderr.write('Shutdown timed out\n'); process.exit(130); };
   try {
     if (options.continue) {

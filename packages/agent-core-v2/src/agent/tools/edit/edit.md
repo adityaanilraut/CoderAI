@@ -1,5 +1,1 @@
-Perform exact replacements in existing files.
-
-- Drop the line-number prefix and tab; match only file content.
-- `old_string` must be unique unless `replace_all` is set.
-- If `old_string` is ambiguous, add surrounding context.
+Replace exact text in existing files (no line prefixes). Prefer `edits: [{path,old_string,new_string,replace_all?}]` to apply ALL changes across files/hunks atomically in one call (or pass single `path`/`old_string`/`new_string`). `old_string` must be unique unless `replace_all=true`.

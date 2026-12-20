@@ -206,7 +206,14 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       const profileData = this.profile.data();
       if (profileData.profileName === undefined) return;
       await this.skillCatalog.ready;
-      const listing = this.skillCatalog.catalog.getModelSkillListing();
+      const projectOnly =
+        this.bootstrap.args.skipUserMcp === true &&
+        (this.bootstrap.args.skillDirs?.length ?? 0) === 0 &&
+        this.bootstrap.getEnv('CODERAI_HEADLESS_USER_SKILLS') !== '1' &&
+        (this.bootstrap.args.disabledTools?.includes('Skill') ?? false);
+      const listing = projectOnly
+        ? this.skillCatalog.catalog.getModelSkillListing({ sources: ['project'] })
+        : this.skillCatalog.catalog.getModelSkillListing();
       const hash = hashText(listing);
       const snapshot = this.snapshot;
       if (snapshot.skillsHash === hash || this.muted) return;

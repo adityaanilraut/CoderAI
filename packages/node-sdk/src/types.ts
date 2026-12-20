@@ -341,6 +341,8 @@ export interface CoderaiHarnessOptions {
   readonly configPath?: string | undefined;
   readonly autoLoadConfig?: boolean | undefined;
   readonly uiMode?: string;
+  readonly skipUserMcp?: boolean;
+  readonly disabledTools?: readonly string[];
   readonly skillDirs?: readonly string[];
   /** Explicit agent files loaded by the engine for this harness. */
   readonly agentFiles?: readonly string[];
@@ -560,6 +562,7 @@ export interface TokenUsage {
   readonly output: number;
   readonly inputCacheRead?: number;
   readonly inputCacheCreation: number;
+  readonly reasoningTokens?: number;
 }
 
 export interface SessionUsage {

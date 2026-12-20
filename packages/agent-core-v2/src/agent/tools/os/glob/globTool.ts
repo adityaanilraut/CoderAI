@@ -64,7 +64,9 @@ const SENSITIVE_GLOBS_TO_EXCLUDE: readonly string[] = [
 export class GlobTool implements IGlobTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Glob' as const;
-  readonly parameters: Record<string, unknown> = toInputJsonSchema(GlobInputSchema);
+  readonly parameters: Record<string, unknown> = toInputJsonSchema(GlobInputSchema, {
+    omit: ['offset', 'include_ignored', 'include_dirs'],
+  });
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,

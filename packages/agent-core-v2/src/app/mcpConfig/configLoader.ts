@@ -37,6 +37,7 @@ export interface LoadMcpServersInput {
   readonly cwd: string;
   readonly homeDir?: string;
   readonly includeProject?: boolean;
+  readonly includeUser?: boolean;
 }
 
 export interface LoadMcpServersDetailedResult {
@@ -54,13 +55,14 @@ export async function loadMcpServersDetailed(
   input: LoadMcpServersInput,
 ): Promise<LoadMcpServersDetailedResult> {
   const paths = await resolveMcpJsonPaths(input);
+  const includeUser = input.includeUser !== false;
   if (input.includeProject === false) {
-    const user = await readMcpJson(input.fs, paths.user);
+    const user = includeUser ? await readMcpJson(input.fs, paths.user) : {};
     return { servers: user, origins: mapValuesToPath(user, paths.user) };
   }
   const layers: readonly [path: string, servers: Record<string, McpServerConfig>][] =
     await Promise.all([
-      readMcpJson(input.fs, paths.user),
+      includeUser ? readMcpJson(input.fs, paths.user) : Promise.resolve({}),
       readMcpJson(input.fs, paths.projectRoot, { stdioCwdBase: dirname(paths.projectRoot) }),
       readMcpJson(input.fs, paths.project),
     ]).then(([user, projectRoot, project]) => [

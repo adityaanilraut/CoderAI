@@ -120,6 +120,7 @@ export const tokenUsageSchema = z.object({
   output: z.number(),
   inputCacheRead: z.number().optional(),
   inputCacheCreation: z.number(),
+  reasoningTokens: z.number().optional(),
 });
 
 export const usageStatusSchema = z.object({

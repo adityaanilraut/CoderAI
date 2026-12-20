@@ -4,41 +4,12 @@ import { createDecorator } from '#/_base/di/instantiation';
 import { type AgentTool } from '#/tool/toolContract';
 
 export const GlobInputSchema = z.object({
-  pattern: z.string().describe('Glob pattern to match files.'),
-  head_limit: z
-    .number()
-    .int()
-    .nonnegative()
-    .optional()
-    .describe(
-      'Maximum number of matching paths to return after offset. Defaults to 100. Pass 0 to remove the match-count limit. The character limit still applies: large pages are saved for Read, and a continuation offset is provided when more paths remain. Search time and output capture limits still apply.',
-    ),
-  offset: z
-    .number()
-    .int()
-    .nonnegative()
-    .optional()
-    .describe(
-      'Number of matching paths to skip. Defaults to 0. Each call searches the current filesystem again; changes can shift results between pages.',
-    ),
-  path: z
-    .string()
-    .optional()
-    .describe(
-      'Directory to search. Accepts an absolute path, or a path relative to the current working directory. Defaults to the current working directory.',
-    ),
-  include_ignored: z
-    .boolean()
-    .optional()
-    .describe(
-      'Also match files excluded by ignore files such as `.gitignore`, `.ignore`, and `.rgignore` (for example `node_modules` or build outputs). Sensitive files (such as `.env`) remain filtered out for safety. VCS metadata directories (`.git` and similar) are always skipped, even when this is true. Defaults to false.',
-    ),
-  include_dirs: z
-    .boolean()
-    .optional()
-    .describe(
-      'Deprecated and ignored. Results are always files-only — directories are never listed. Accepted only so older calls that still pass this flag are not rejected by parameter validation.',
-    ),
+  pattern: z.string(),
+  head_limit: z.number().int().nonnegative().optional(),
+  offset: z.number().int().nonnegative().optional(),
+  path: z.string().optional(),
+  include_ignored: z.boolean().optional(),
+  include_dirs: z.boolean().optional(),
 });
 
 export type GlobInput = z.infer<typeof GlobInputSchema>;

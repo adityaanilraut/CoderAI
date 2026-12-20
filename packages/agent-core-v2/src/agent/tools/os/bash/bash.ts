@@ -18,38 +18,17 @@ function isValidTimeoutValue(timeout: number, isBackground: boolean): boolean {
 
 export const BashInputSchema = z
   .object({
-    command: z.string().min(1, 'Command cannot be empty.').describe('The command to execute.'),
-    cwd: z
-      .string()
-      .optional()
-      .describe(
-        "The working directory in which to run the command. When omitted, the command runs in the session's working directory.",
-      ),
+    command: z.string().min(1, 'Command cannot be empty.').describe('Command.'),
+    cwd: z.string().optional().describe('Dir.'),
     timeout: z
       .number()
       .int()
       .positive()
-      .default(DEFAULT_TIMEOUT_S)
-      .describe(
-        `Optional timeout in seconds for the command to execute. Foreground default ${String(DEFAULT_TIMEOUT_S)}s, max ${String(MAX_TIMEOUT_S)}s. Background default ${String(DEFAULT_BACKGROUND_TIMEOUT_S)}s, max ${String(MAX_BACKGROUND_TIMEOUT_S)}s. Ignored for background commands when disable_timeout=true.`,
-      )
+      .describe('Sec.')
       .optional(),
-    description: z
-      .string()
-      .optional()
-      .describe(
-        'A short description for the background task. Required when run_in_background is true.',
-      ),
-    run_in_background: z
-      .boolean()
-      .optional()
-      .describe('Whether to run the command as a background task.'),
-    disable_timeout: z
-      .boolean()
-      .optional()
-      .describe(
-        'If true, do not apply a timeout to the command. Only applies when run_in_background is true.',
-      ),
+    description: z.string().optional().describe('Label (bg).'),
+    run_in_background: z.boolean().optional().describe('Bg.'),
+    disable_timeout: z.boolean().optional().describe('No timeout (bg).'),
   })
   .superRefine((val, ctx) => {
     if (val.timeout === undefined) return;

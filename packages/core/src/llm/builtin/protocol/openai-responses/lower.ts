@@ -276,6 +276,7 @@ function flatten(
       instructions: native.system ? native.system : undefined,
       input: native.messages,
       tools: native.tools.length === 0 ? undefined : native.tools,
+      ...(native.tools.length === 0 ? {} : { parallel_tool_calls: true }),
       store: false,
       ...native.params,
     },

@@ -49,7 +49,7 @@ export type LegacyToolPreparation =
       readonly accesses?: ToolAccesses;
       readonly display?: ToolInputDisplay;
       readonly description?: string;
-      readonly approvalRule: string;
+      readonly approvalRule?: string;
       readonly matchesRule?: (ruleArgs: string) => boolean;
       startedAt?: number;
       durationMs?: number;

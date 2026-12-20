@@ -4,22 +4,9 @@ import { createDecorator } from '#/_base/di/instantiation';
 import { type AgentTool } from '#/tool/toolContract';
 
 export const WriteInputSchema = z.object({
-  path: z
-    .string()
-    .describe(
-      'Path to the file to create, append to, or completely overwrite. Relative paths resolve against the working directory; a path outside the working directory must be absolute. Missing parent directories are created automatically.',
-    ),
-  content: z
-    .string()
-    .describe(
-      'Raw full file content to write exactly as provided. This does not use the Read/Edit text view.',
-    ),
-  mode: z
-    .enum(['overwrite', 'append'])
-    .optional()
-    .describe(
-      'Write mode. Defaults to overwrite. append adds content to the end exactly as provided and does not add a newline.',
-    ),
+  path: z.string(),
+  content: z.string(),
+  mode: z.enum(['overwrite', 'append']).optional(),
 });
 
 export const WriteOutputSchema = z.object({

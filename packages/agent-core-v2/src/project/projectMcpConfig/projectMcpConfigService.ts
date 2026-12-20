@@ -132,6 +132,13 @@ export class ProjectMcpConfigService extends Disposable implements IProjectMcpCo
     return this.current;
   }
 
+  private shouldIncludeUserMcp(): boolean {
+    return (
+      this.bootstrap.args.skipUserMcp !== true ||
+      this.bootstrap.getEnv('CODERAI_HEADLESS_USER_MCP') === '1'
+    );
+  }
+
   tunables(): McpTunables {
     return toMcpTunables(this.config.get<McpSection | undefined>(MCP_SECTION));
   }
@@ -151,6 +158,7 @@ export class ProjectMcpConfigService extends Disposable implements IProjectMcpCo
         cwd: this.dirs.primary,
         homeDir: this.bootstrap.homeDir,
         includeProject: trusted,
+        includeUser: this.shouldIncludeUserMcp(),
       }),
       this.plugins.enabledMcpServers(),
       this.plugins.mcpServerEntries(),
@@ -186,6 +194,7 @@ export class ProjectMcpConfigService extends Disposable implements IProjectMcpCo
           cwd: this.dirs.primary,
           homeDir: this.bootstrap.homeDir,
           includeProject: trusted,
+          includeUser: this.shouldIncludeUserMcp(),
         });
         if (trusted) await this.reconcileUntrustedOAuthServers(fresh);
         this.fileServers = new Map(Object.entries(fresh));
@@ -286,6 +295,7 @@ export class ProjectMcpConfigService extends Disposable implements IProjectMcpCo
         cwd: this.dirs.primary,
         homeDir: this.bootstrap.homeDir,
         includeProject: this.trust.isTrusted(),
+        includeUser: this.shouldIncludeUserMcp(),
       });
       this.fileServers = new Map(Object.entries(fresh));
       await this.publishIfChanged();
