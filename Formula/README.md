@@ -4,7 +4,7 @@ This repository also serves as CoderAI's Homebrew tap. `coderai.rb` is generated
 from the four macOS/Linux standalone release ZIPs and their verified SHA-256
 checksums; do not hand-edit it or use placeholder checksums.
 
-The first published stable Bun release (0.6.0 or later) enables the tap. The
+The first published stable Bun release (0.6.2 or later) enables the tap. The
 `Update Homebrew tap` workflow writes `Formula/coderai.rb` to the default branch
 after a stable release is published. It can also be run manually with the latest
 published stable tag. Drafts and prereleases are never installed through the tap.
@@ -20,7 +20,7 @@ To generate the formula locally after downloading all four macOS/Linux ZIPs and
 their `.sha256` files into `release-assets/`:
 
 ```sh
-bun scripts/build-homebrew.mjs --version 0.6.0 \
+bun scripts/build-homebrew.mjs --version 0.6.2 \
   --assets-dir release-assets --output Formula/coderai.rb
 ```
 

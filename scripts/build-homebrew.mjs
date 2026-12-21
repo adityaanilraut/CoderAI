@@ -9,7 +9,7 @@ const { values } = parseArgs({ options: {
   output: { type: 'string', default: 'dist-bun/coderai.rb' },
 } });
 const version = values.version ?? JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
-if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Homebrew requires a stable release version (for example, 0.6.0).');
+if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Homebrew requires a stable release version (for example, 0.6.2).');
 
 const checksums = new Map();
 for (const target of ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64']) {

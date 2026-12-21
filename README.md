@@ -4,11 +4,11 @@ CoderAI is a terminal coding assistant built with TypeScript and Bun. It can exp
 
 ## Install and run
 
-Starting with **0.6.0**, CoderAI is distributed as standalone executables through [GitHub Releases](https://github.com/adityaanilraut/CoderAI/releases). The Python edition and its `pip` installation instructions are available on the [legacy branch](https://github.com/adityaanilraut/CoderAI/tree/old-python-stable-legacy).
+Starting with **0.6.2**, CoderAI is distributed as standalone executables through [GitHub Releases](https://github.com/adityaanilraut/CoderAI/releases) and Homebrew. The PyPI package (`pip install coderai-agent`, frozen at **0.5.1**) is **legacy** and no longer maintained; see the [legacy Python branch](https://github.com/adityaanilraut/CoderAI/tree/old-python-stable-legacy) for archival installation instructions.
 
 ### Homebrew (macOS and Linux)
 
-Homebrew support starts with the first published stable **0.6.0 or later** release,
+Homebrew support starts with the first published stable **0.6.2 or later** release,
 once its generated formula is added by the release workflow:
 
 ```sh
@@ -24,7 +24,7 @@ See [Homebrew release maintenance](Formula/README.md) for publishing details.
 
 ### Standalone download
 
-1. Download the `coderai-bun-<platform>-<architecture>.zip` archive for your machine from the 0.6.0 or later release. Each ZIP has a matching `.sha256` checksum file.
+1. Download the `coderai-bun-<platform>-<architecture>.zip` archive for your machine from the 0.6.2 or later release. Each ZIP has a matching `.sha256` checksum file.
 2. Extract the archive and put `coderai` (`coderai.exe` on Windows) in a directory on your `PATH`. The executable embeds Bun.
 3. Install `rg` (ripgrep) for file searches. CoderAI uses Bash to run shell commands. On Windows, install Git for Windows for Git Bash.
 4. Run `coderai --version` to check the installation, then run `coderai --setup` to configure a model provider.
@@ -56,7 +56,7 @@ bun run build:native
 
 The executable is written to `dist-bun/<platform>-<architecture>/coderai` (`coderai.exe` on Windows). The ZIP and its SHA-256 checksum are in `dist-bun/`. Use `bun run test:native` to build and exercise the standalone CLI on the current host.
 
-The standalone workflow builds and tests the executable from each release ZIP on GitHub Actions. Pushing a version tag that matches `package.json` (for example, `v0.6.0`) prepares a draft GitHub Release with the tested ZIPs and their checksums. SemVer prerelease tags such as `v0.7.0-rc.1` create draft prereleases. Use numeric versions for stable releases and omit build metadata from release tags. Stable releases also include a Homebrew formula generated after all four macOS and Linux archives pass checksum verification. Publishing a stable draft triggers the tap update. See [Homebrew release maintenance](Formula/README.md) for manual updates and branch protection requirements.
+The standalone workflow builds and tests the executable from each release ZIP on GitHub Actions. Pushing a version tag that matches `package.json` (for example, `v0.6.2`) prepares a draft GitHub Release with the tested ZIPs and their checksums. SemVer prerelease tags such as `v0.6.3-rc.1` create draft prereleases. Use numeric versions for stable releases and omit build metadata from release tags. Stable releases also include a Homebrew formula generated after all four macOS and Linux archives pass checksum verification. Publishing a stable draft triggers the tap update. See [Homebrew release maintenance](Formula/README.md) for manual updates and branch protection requirements.
 
 ## Authentication and models
 

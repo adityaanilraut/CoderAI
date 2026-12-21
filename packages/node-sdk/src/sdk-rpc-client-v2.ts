@@ -276,7 +276,7 @@ import {
 } from '@coderai/agent-core-v2/app/kosongConfig/modelsDevImport';
 import { RegistryImportError } from '#/catalog';
 function resolveHostIdentity(identity: CoderaiHostIdentity | undefined): CoderaiHostIdentity {
-  return identity ?? { productName: 'coderai', version: '1.0.0', platform: 'coderai_cli' };
+  return identity ?? { productName: 'coderai', version: '0.6.2', platform: 'coderai_cli' };
 }
 
 function createCoderaiDefaultHeaders(identity: CoderaiHostIdentity): Record<string, string> {

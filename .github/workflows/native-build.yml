@@ -101,4 +101,4 @@ jobs:
           if [[ "$RELEASE_KIND" == prerelease ]]; then release_args+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" release-assets/* "${release_args[@]}" \
             --title "CoderAI $GITHUB_REF_NAME" \
-            --notes 'Download the ZIP for your platform and verify it against the matching SHA-256 checksum. Extract the executable, put it on your PATH, and run `coderai --setup`.'
+            --notes 'Install via Homebrew (`brew tap adityaanilraut/coderai https://github.com/adityaanilraut/CoderAI.git && brew install adityaanilraut/coderai/coderai`) once published, or download the ZIP for your platform, verify it against the matching SHA-256 checksum, extract the executable onto your PATH, and run `coderai --setup`. Note: the PyPI `coderai-agent` (`pip`) package is legacy (frozen at 0.5.1) and no longer maintained.'

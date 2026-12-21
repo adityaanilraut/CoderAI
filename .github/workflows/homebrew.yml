@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published stable release tag (for example, v0.6.0)
+        description: Published stable release tag (for example, v0.6.2)
         required: true
         type: string
 permissions:

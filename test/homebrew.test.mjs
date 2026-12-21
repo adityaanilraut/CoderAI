@@ -28,13 +28,13 @@ async function fixture(t) {
 
 test('Homebrew formula maps all four platforms to verified versioned release assets', async t => {
   const f = await fixture(t);
-  const result = f.run('--version', '0.6.0');
+  const result = f.run('--version', '0.6.2');
   assert.equal(result.status, 0, result.stderr);
   const formula = await readFile(f.output, 'utf8');
   for (const [i, target] of targets.entries()) {
-    assert.ok(formula.includes(`releases/download/v0.6.0/coderai-bun-${target}.zip"\n      sha256 "${f.checksums[i]}"`));
+    assert.ok(formula.includes(`releases/download/v0.6.2/coderai-bun-${target}.zip"\n      sha256 "${f.checksums[i]}"`));
   }
-  assert.match(formula, /version "0\.6\.0"/);
+  assert.match(formula, /version "0\.6\.2"/);
   assert.match(formula, /depends_on "ripgrep"/);
   assert.doesNotMatch(formula, /depends_on "(?:bun|node)"/);
   assert.match(formula, /prefix\.install "THIRD_PARTY_LICENSES\.txt"/);
@@ -68,7 +68,7 @@ test('Homebrew generation requires every supported platform', async t => {
 
 test('Homebrew generation accepts only stable numeric release versions', async t => {
   const f = await fixture(t);
-  for (const version of ['0.6.0-beta.1', 'v0.6.0', '0.6.0"\nmalicious']) {
+  for (const version of ['0.6.2-beta.1', 'v0.6.2', '0.6.2"\nmalicious']) {
     const result = f.run('--version', version);
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Homebrew requires a stable release version/);
@@ -76,10 +76,10 @@ test('Homebrew generation accepts only stable numeric release versions', async t
 });
 
 test('release preflight distinguishes stable versions from prereleases', () => {
-  assert.equal(releaseKind('v0.6.0', '0.6.0'), 'stable');
-  assert.equal(releaseKind('v0.7.0-rc.1', '0.7.0-rc.1'), 'prerelease');
-  assert.throws(() => releaseKind('v0.6.1', '0.6.0'), /does not match/);
-  assert.throws(() => releaseKind('v0.6.0+build', '0.6.0+build'), /without build metadata/);
+  assert.equal(releaseKind('v0.6.2', '0.6.2'), 'stable');
+  assert.equal(releaseKind('v0.6.3-rc.1', '0.6.3-rc.1'), 'prerelease');
+  assert.throws(() => releaseKind('v0.6.3', '0.6.2'), /does not match/);
+  assert.throws(() => releaseKind('v0.6.2+build', '0.6.2+build'), /without build metadata/);
 });
 
 test('Homebrew publication retries after the default branch advances', { skip: process.platform === 'win32' }, async t => {
@@ -113,17 +113,17 @@ test('Homebrew publication retries after the default branch advances', { skip: p
     '  git -C "$CODERAI_TAP_RACER" -c user.name=Fixture -c user.email=fixture@example.test commit --quiet --allow-empty -m "Concurrent default branch commit"',
     '  git -C "$CODERAI_TAP_RACER" push --quiet origin main',
     'fi',
-    'printf "%s\\n" v0.6.0',
+    'printf "%s\\n" v0.6.2',
     '',
   ].join('\n'), { mode: 0o755 });
   await writeFile(formula, 'Fixture formula\n');
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CODERAI_TAP_MARKER: join(root, 'advanced'), CODERAI_TAP_RACER: racer };
-  const run = () => spawnSync('bash', [script, 'v0.6.0', 'main', formula], { cwd: publish, env, encoding: 'utf8' });
+  const run = () => spawnSync('bash', [script, 'v0.6.2', 'main', formula], { cwd: publish, env, encoding: 'utf8' });
   const result = run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stderr, /non-fast-forward|fetch first/);
   assert.equal(git(origin, 'show', 'main:Formula/coderai.rb'), 'Fixture formula');
-  assert.equal(git(origin, 'log', '-2', '--format=%s', 'main'), 'Update Homebrew formula to v0.6.0\nConcurrent default branch commit');
+  assert.equal(git(origin, 'log', '-2', '--format=%s', 'main'), 'Update Homebrew formula to v0.6.2\nConcurrent default branch commit');
   const head = git(origin, 'rev-parse', 'main');
   assert.equal(run().status, 0);
   assert.equal(git(origin, 'rev-parse', 'main'), head);
