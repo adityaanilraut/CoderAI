@@ -7,7 +7,6 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService } from '#/app/auth/auth';
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -78,7 +77,6 @@ export class GrepTool implements IGrepTool {
     @ISessionWorkspaceContext private readonly workspaceCtx: ISessionWorkspaceContext,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
-    @IOAuthService private readonly auth?: IOAuthService,
   ) {}
 
   private workspace(view: EnvironmentWorkspaceView): WorkspaceConfig {
@@ -154,7 +152,6 @@ export class GrepTool implements IGrepTool {
         signal,
         allowCachedFallback: true,
         environment,
-        resolveRegion: () => this.auth?.getRegion(),
       });
       rgPath = resolution.path;
       if (resolution.source !== 'system-path') {

@@ -1,8 +1,14 @@
-import { replaceUserAgentProduct } from '@coderai/oauth';
-
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
 export const DEFAULT_IDENTITY_SLUG = 'agent';
+
+function replaceUserAgentProduct(userAgent: string, product: string): string {
+  const space = userAgent.indexOf(' ');
+  const head = space === -1 ? userAgent : userAgent.slice(0, space);
+  const rest = space === -1 ? '' : userAgent.slice(space);
+  const slash = head.indexOf('/');
+  return slash === -1 ? `${product}${rest}` : `${product}${head.slice(slash)}${rest}`;
+}
 
 export interface AgentIdentitySnapshot {
   readonly displayName: string | undefined;

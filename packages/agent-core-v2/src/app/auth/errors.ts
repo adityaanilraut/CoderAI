@@ -10,28 +10,28 @@ export const AuthErrors = {
   },
   info: {
     'auth.login_required': {
-      title: 'Login required',
+      title: 'Sign-in required',
       retryable: false,
       public: true,
-      action: 'Run /login to authenticate with the OAuth provider.',
+      action: 'Run /setup to configure credentials for the provider.',
     },
     'auth.provisioning_required': {
       title: 'Provider provisioning required',
       retryable: false,
       public: true,
-      action: 'Configure a provider via /login or the providers endpoint.',
+      action: 'Configure a provider via /setup or config.toml.',
     },
     'auth.token_missing': {
       title: 'Provider credential missing',
       retryable: false,
       public: true,
-      action: 'Configure an API key or complete OAuth login for the provider.',
+      action: 'Configure an API key or sign in with ChatGPT via /setup.',
     },
     'auth.token_unauthorized': {
       title: 'Provider credential unauthorized',
       retryable: false,
       public: true,
-      action: 'Re-authenticate with the OAuth provider.',
+      action: 'Check your provider API key or re-authenticate via /setup.',
     },
     'auth.model_not_resolved': {
       title: 'Model not resolved',

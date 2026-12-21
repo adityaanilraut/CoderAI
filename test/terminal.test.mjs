@@ -29,7 +29,7 @@ test('real PTY: live todo cards update, expand through /todos, complete and clea
   assert.match(result.output, /● Active task/);
   assert.match(result.output, /✓ Latest finished/);
   assert.match(result.output, /Todos · 5\/5 done/);
-  assert.doesNotMatch(result.output, /\[in_progress\]|__kimi_env_model__|queued 0/);
+  assert.doesNotMatch(result.output, /\[in_progress\]|__coderai_env_model__|queued 0/);
 });
 
 test('real PTY: resumed todos use cards and a new session clears the pinned list', { timeout: 35000 }, async t => {
@@ -76,7 +76,8 @@ test('real PTY: retry shows attempts and provider reason while status stays avai
   assert.ok(result.terminalRestored);
   assert.match(result.output, /Retrying \(2\/\d+\) · in \d+s/);
   assert.match(result.output, /429 · Fixture rate limit/);
-  assert.equal(f.requests.length, 2);
+  const turnRequests = f.requests.filter(r => !JSON.stringify(r.messages?.[0]).includes('concise, descriptive title'));
+  assert.equal(turnRequests.length, 2);
 });
 
 test('real PTY: compact footer and cancellation work in a 50 by 16 terminal', { timeout: 30000 }, async t => {
@@ -450,7 +451,8 @@ test('real PTY: task output pages, pauses, follows and returns to its draft at 5
   ], ['--yolo'], { columns: 50, rows: 16 });
   assert.equal(result.code, 0, result.output); assert.ok(result.terminalRestored);
   assert.match(result.output, /Following/);
-  assert.match(JSON.stringify(f.requests.at(-1)), /draft survives/);
+  const turnRequests = f.requests.filter(r => !JSON.stringify(r.messages?.[0]).includes('concise, descriptive title'));
+  assert.match(JSON.stringify(turnRequests.at(-1)), /draft survives/);
 });
 
 test('real PTY: invokes a discovered project skill', { timeout: 30000 }, async t => {
@@ -475,7 +477,7 @@ test('real PTY: local plugin lifecycle exposes its qualified skill', { timeout: 
   const plugin = join(f.root, 'example-plugin');
   const skillDir = join(plugin, 'skills', 'greeting');
   await mkdir(skillDir, { recursive: true });
-  await writeFile(join(plugin, 'kimi.plugin.json'), JSON.stringify({ name: 'fixture-plugin', version: '1.0.0', skills: './skills/' }));
+  await writeFile(join(plugin, 'coderai.plugin.json'), JSON.stringify({ name: 'fixture-plugin', version: '1.0.0', skills: './skills/' }));
   await writeFile(join(skillDir, 'SKILL.md'), '---\nname: greeting\ndescription: Fixture plugin greeting\n---\n\nPLUGIN_SKILL_MARKER\n');
   const result = await terminal(f, [
     { wait: 'Trust ', send: 'yes\r' },
@@ -526,7 +528,7 @@ test('real PTY: multi-select keeps choices visible and submits both answers', { 
 
 test('real PTY: copies the latest assistant text using OSC 52', { timeout: 30000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
-  f.env.KIMI_CODE_CLIPBOARD_OSC52 = '1';
+  f.env.CODERAI_CLIPBOARD_OSC52 = '1';
   const result = await terminal(f, [
     { wait: 'Trust ', send: 'yes\r' },
     { wait: 'Idle', send: 'hello\r' },
@@ -537,69 +539,6 @@ test('real PTY: copies the latest assistant text using OSC 52', { timeout: 30000
   assert.ok(Buffer.from(result.raw, 'base64').includes(Buffer.from(`\x1b]52;c;${encoded}\x07`)));
   assert.equal(result.code, 0, result.output);
   assert.ok(result.terminalRestored);
-});
-
-test('real PTY: Phase 3 fullscreen previews transcript settings and expands streaming thinking', { timeout: 25000 }, async t => {
-  const f = await fixture(); t.after(f.cleanup);
-  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\nauto_session_title = false\n');
-  f.env.KIMI_CODE_TUI_ANIMATION_FPS = '20';
-  const result = await terminal(f, [
-    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
-    { wait: 'Idle', send: '/settings\r' },
-    { wait: 'Settings', send: 'tool call density\r' },
-    { wait: 'Read 2 files', send: '\x1b[B\x1b[B' },
-    { wait: 'Used Read (src/main.ts)', send: '\r' },
-    { wait: 'TUI preferences saved', send: 'SCENARIO phase3-thinking\r' },
-    { wait: 'Thinking · 1s', send: '\x0f' },
-    { wait: 'Early thinking fixture line.' },
-    { wait: 'Completed in', send: '/quit\r' },
-  ]);
-  assert.equal(result.code, 0, result.output);
-  assert.ok(result.terminalRestored);
-  assert.match(result.output, /Completed in [2-9]\d*s · \d{2}:\d{2}:\d{2}/);
-  assert.match(await readFile(join(f.home, 'tui.toml'), 'utf8'), /tool_call_density = "ungrouped"/);
-});
-
-test('real PTY: Phase 3 selection copies in overlays and transcript with a focus-regain click guard', { timeout: 25000 }, async t => {
-  const f = await fixture(); t.after(f.cleanup);
-  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\ncopy_on_select = false\n');
-  f.env.SSH_TTY = '/dev/fixture-ssh';
-  f.env.KIMI_CODE_CLIPBOARD_OSC52 = '1';
-  const osc52 = text => `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`;
-  const result = await terminal(f, [
-    { wait: 'WORKSPACE TRUST', send: '\x1b[O' },
-    { select: 'Trust and continue', focusFirst: true },
-    { select: 'WORKSPACE TRUST', send: '\x03' },
-    { waitRaw: osc52('WORKSPACE TRUST'), send: 'yes\r' },
-    { wait: 'Idle', send: 'SCENARIO deny\r' },
-    { wait: 'Approve Write?', select: 'Approve Write?', send: '\x1b[99;9u' },
-    { waitRaw: osc52('Approve Write?'), send: 'no\r' },
-    { wait: 'The requested action was denied.', select: 'requested action', send: '\x03' },
-    { waitRaw: osc52('requested action'), send: '/settings\r' },
-    { wait: 'Settings', send: 'copy on select\r' },
-    { wait: 'TUI preferences saved', select: 'requested action' },
-    { waitRaw: osc52('requested action'), send: '/quit\r' },
-  ]);
-  const raw = Buffer.from(result.raw, 'base64').toString();
-  assert.equal(result.code, 0, result.output);
-  assert.ok(result.terminalRestored);
-  assert.equal(raw.split(osc52('WORKSPACE TRUST')).length - 1, 1);
-  assert.equal(raw.split(osc52('Approve Write?')).length - 1, 1);
-  assert.equal(raw.split(osc52('requested action')).length - 1, 2);
-  assert.match(raw, /\x1b\[2m/);
-  assert.doesNotMatch(raw, /\x1b\[7mTrust and continue/);
-});
-
-test('real PTY: Phase 3 uses regular mode for unsupported terminals', { timeout: 25000 }, async t => {
-  const f = await fixture(); t.after(f.cleanup);
-  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\n');
-  const result = await terminal(f, [
-    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
-    { wait: 'Idle', send: '/quit\r' },
-  ], [], { term: 'dumb' });
-  assert.equal(result.code, 0, result.output);
-  assert.match(result.output, /Fullscreen unavailable in TERM=dumb/);
-  assert.doesNotMatch(Buffer.from(result.raw, 'base64').toString(), /\x1b\[\?1049h/);
 });
 
 test('real PTY: Phase 3 remote clipboard copies to a tmux buffer without requesting OSC 52', { timeout: 25000 }, async t => {
@@ -644,38 +583,22 @@ test('real PTY: Phase 3 reports root and child OSC 7501 lifecycles through tmux'
 
 test('real PTY: Phase 3 accepts next-prompt ghost text with Tab and Right Arrow', { timeout: 25000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
-  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\nauto_session_title = false\n');
+  await writeFile(join(f.home, 'tui.toml'), 'auto_session_title = false\n');
   await writeFile(join(f.home, 'config.toml'), '[experimental]\nprompt_prediction = true\n');
   const ghost = 'run the fixture checks';
   const result = await terminal(f, [
     { wait: 'WORKSPACE TRUST', send: 'yes\r' },
     { wait: 'Idle', send: 'SCENARIO phase3-predict\r' },
     { wait: ghost, send: '\t\r' },
-    { wait: 'Completed in' },
+    { wait: 'Idle' },
     { wait: ghost, send: '\x1b[C\r' },
-    { wait: 'Completed in', send: '/quit\r' },
+    { wait: 'Idle', send: '/quit\r' },
   ]);
   assert.equal(result.code, 0, result.output);
   assert.ok(result.terminalRestored);
   const normal = f.requests.filter(request => !JSON.stringify(request).includes('[SUGGESTION MODE'));
   assert.equal(normal.length, 3);
   assert.ok(normal.slice(1).every(request => JSON.stringify(request.messages.findLast(message => message.role === 'user')).includes(ghost)));
-});
-
-test('real PTY: Phase 3 navigation aborts in-flight next-prompt prediction', { timeout: 25000 }, async t => {
-  const f = await fixture(); t.after(f.cleanup);
-  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\nauto_session_title = false\n');
-  await writeFile(join(f.home, 'config.toml'), '[experimental]\nprompt_prediction = true\n');
-  const result = await terminal(f, [
-    { wait: 'WORKSPACE TRUST', send: 'yes\r' },
-    { wait: 'Idle', send: 'SCENARIO phase3-predict-slow\r' },
-    { wait: 'Completed in', pause: 0.7 },
-    { send: '\x1b[5~', pause: 0.2 },
-    { send: '/quit\r' },
-  ]);
-  assert.equal(result.code, 0, result.output);
-  assert.equal(f.predictionAborts.length, 1);
-  assert.doesNotMatch(result.output, /run the fixture checks/);
 });
 
 test('real PTY: Phase 3 completion labels duplicate skills and activates the selected source', { timeout: 25000 }, async t => {
@@ -910,7 +833,8 @@ test('real PTY: stages an image for one prompt and reports invalid attachments',
   ]);
   assert.equal(result.code, 0, result.output);
   assert.match(JSON.stringify(f.requests[0]), /data:image\/png;base64,/);
-  assert.equal(f.requests.length, 1);
+  const turnRequests = f.requests.filter(r => !JSON.stringify(r.messages?.[0]).includes('concise, descriptive title'));
+  assert.equal(turnRequests.length, 1);
   assert.ok(result.terminalRestored);
 });
 
@@ -1221,7 +1145,8 @@ test('real PTY: prompt history survives restart and stays scoped to its workspac
     { wait: 'Idle', send: '\u001b[A/quit\r' },
   ]);
   assert.equal(third.code, 0, third.output); assert.ok(third.terminalRestored);
-  assert.equal(f.requests.length, 2);
+  const turnRequests = f.requests.filter(r => !JSON.stringify(r.messages?.[0]).includes('concise, descriptive title'));
+  assert.equal(turnRequests.length, 2);
 });
 
 test('real PTY: session browser filters workspaces, renames and deletes a saved conversation', { timeout: 35000 }, async t => {
@@ -1299,7 +1224,7 @@ test('real PTY: welcome, dialogs and setup resize in a long-path light-theme wor
 
 test('real PTY: missing model opens actionable welcome and setup can be cancelled safely', { timeout: 30000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
-  for (const key of Object.keys(f.env)) if (key.startsWith('CODERAI_MODEL_') || key.startsWith('KIMI_MODEL_')) delete f.env[key];
+  for (const key of Object.keys(f.env)) if (key.startsWith('CODERAI_MODEL_') || key.startsWith('CODERAI_MODEL_')) delete f.env[key];
   const result = await terminal(f, [
     { wait: 'WORKSPACE TRUST', send: 'yes\r' },
     { wait: 'Use /setup to connect a model', send: '/setup\r' },
@@ -1313,7 +1238,7 @@ test('real PTY: missing model opens actionable welcome and setup can be cancelle
 
 test('real PTY: first-run setup connects a model and opens the conversation without restarting', { timeout: 35000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
-  for (const key of Object.keys(f.env)) if (key.startsWith('CODERAI_MODEL_') || key.startsWith('KIMI_MODEL_')) delete f.env[key];
+  for (const key of Object.keys(f.env)) if (key.startsWith('CODERAI_MODEL_') || key.startsWith('CODERAI_MODEL_')) delete f.env[key];
   const result = await terminal(f, [
     { wait: 'WORKSPACE TRUST', send: 'yes\r' },
     { wait: 'Use /setup to connect a model', send: '/setup\r' },

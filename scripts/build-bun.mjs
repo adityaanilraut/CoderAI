@@ -30,8 +30,7 @@ if (clipboardRequire && targets.length && !clipboard) throw new Error(`No native
 if (clipboard) await copyFile(clipboard, 'dist-bun/clipboard.node');
 const metafiles = JSON.parse(await readFile('dist-bun/metafiles.json', 'utf8'));
 await writeNativeLicenses(out, metafiles, clipboard);
-const entry = `import worker from './text-build-worker.mjs' with { type: 'file' };
-${clipboard ? "import clipboard from './clipboard.node' with { type: 'file' };" : ''}
+const entry = `${clipboard ? "import clipboard from './clipboard.node' with { type: 'file' };" : ''}
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,7 +49,6 @@ function asset(source, name) {
   })();
 }
 globalThis.__coderaiBundledAssets = {
-  worker: asset(worker, 'text-build-worker.mjs'),
   ${clipboard ? "clipboard: asset(clipboard, 'clipboard.node')," : ''}
 };
 await import('./main.cjs');

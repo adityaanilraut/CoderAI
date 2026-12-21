@@ -1,15 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type {
-  FeedbackAvailability,
-  FeedbackSubmitInput,
-  FeedbackSubmitResult,
-} from '@coderai/agent-core-v2/app/auth/feedback';
 import type { PromptPredictionCancelReason } from '@coderai/agent-core-v2/features/promptPrediction/promptPrediction';
 import type { SwarmModeTrigger } from '@coderai/agent-core-v2/features/swarm/agent/swarm';
 
 import type { AgentContextData } from '#/context';
-import { ErrorCodes, KimiError, makeErrorPayload } from '#/errors';
+import { ErrorCodes, CoderaiError, makeErrorPayload } from '#/errors';
 import type {
   ApprovalHandler,
   Event,
@@ -58,8 +53,8 @@ import type {
   GoalSnapshot,
   GoalToolResult,
   JsonObject,
-  KimiConfig,
-  KimiConfigPatch,
+  CoderaiConfig,
+  CoderaiConfigPatch,
   ListSessionsOptions,
   McpServerInfo,
   McpStartupMetrics,
@@ -162,11 +157,6 @@ export type SetSessionSwarmModeRpcInput =
   | (SessionIdRpcInput & { readonly enabled: true; readonly trigger: SwarmModeTrigger })
   | (SessionIdRpcInput & { readonly enabled: false });
 
-export interface SetSessionTowerModeRpcInput extends SessionIdRpcInput {
-  readonly enabled: boolean;
-  readonly base?: string;
-}
-
 export interface ActivateSkillRpcInput extends SessionIdRpcInput {
   readonly name: string;
   readonly path?: string;
@@ -243,7 +233,7 @@ export abstract class SDKRpcClientBase {
   abstract listWorkspaceSkills(workDir: string): Promise<readonly SkillSummary[]>;
 
   async getWorkspaceAdditionalDirs(_workDir: string): Promise<readonly string[]> {
-    throw new KimiError(
+    throw new CoderaiError(
       ErrorCodes.NOT_IMPLEMENTED,
       'Workspace additional directories are not implemented for this engine',
     );
@@ -260,7 +250,7 @@ export abstract class SDKRpcClientBase {
   ): Promise<void>;
 
   async resolveSessionPlacement(_workDir: string): Promise<SessionPlacement> {
-    throw new KimiError(
+    throw new CoderaiError(
       ErrorCodes.NOT_IMPLEMENTED,
       'Session placement is not implemented for this engine',
     );
@@ -272,17 +262,7 @@ export abstract class SDKRpcClientBase {
 
   abstract exportSession(input: ExportSessionInput): Promise<ExportSessionResult>;
 
-  abstract feedbackAvailability(
-    modelAlias?: string,
-    sessionId?: string,
-  ): Promise<FeedbackAvailability>;
-
-  abstract submitFeedback(
-    input: FeedbackSubmitInput,
-    modelAlias?: string,
-  ): Promise<FeedbackSubmitResult>;
-
-  abstract getConfig(input?: GetConfigOptions): Promise<KimiConfig>;
+  abstract getConfig(input?: GetConfigOptions): Promise<CoderaiConfig>;
 
   abstract getConfigDiagnostics(): Promise<ConfigDiagnostics>;
 
@@ -292,9 +272,9 @@ export abstract class SDKRpcClientBase {
 
   abstract getExperimentalFeatures(): Promise<readonly ExperimentalFeatureState[]>;
 
-  abstract setConfig(input: KimiConfigPatch): Promise<KimiConfig>;
+  abstract setConfig(input: CoderaiConfigPatch): Promise<CoderaiConfig>;
 
-  abstract removeProvider(providerId: string): Promise<KimiConfig>;
+  abstract removeProvider(providerId: string): Promise<CoderaiConfig>;
 
   abstract listCatalogProviders(): Promise<ModelsDevProviderItem[]>;
   abstract getCatalogProvider(id: string): Promise<ModelsDevProviderItem>;
@@ -450,15 +430,6 @@ export abstract class SDKRpcClientBase {
   abstract setSwarmMode(input: SetSessionSwarmModeRpcInput): Promise<void>;
 
   abstract swarm(input: SessionPromptRpcInput): Promise<void>;
-
-  abstract setTowerMode(input: SetSessionTowerModeRpcInput): Promise<void>;
-
-  async getTowerStatus(_input: SessionIdRpcInput): Promise<string> {
-    throw new KimiError(
-      ErrorCodes.NOT_IMPLEMENTED,
-      'Tower status is not implemented for this engine',
-    );
-  }
 
   abstract getPlan(input: SessionIdRpcInput): Promise<SessionPlan>;
 

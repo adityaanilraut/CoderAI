@@ -6,7 +6,6 @@ import { markdownTerminal } from './markdown-context.js';
 import { UpdatesPanel } from './updates.js';
 import { StatusLineCommandRunner, type StatusLinePayload } from './status-line-command.js';
 import { loadTuiConfig, DEFAULT_TUI_CONFIG, type TuiConfig } from './config.js';
-import { setRenderLatex, setMermaidMode } from './markdown.js';
 import { setTheme } from './theme.js';
 import { Markdown } from './markdown.js';
 import { join } from 'node:path';
@@ -14,8 +13,8 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
-  TuiMainScreen, TuiAltScreen, ScrollView, VStack, getNativeClipboard, ProcessTerminal, Editor, Text,
-  matchesKey, isKeyRelease, Key, Container, truncateToWidth, visibleWidth, type Component, type OverlayHandle,
+  TuiMainScreen, ProcessTerminal, Editor, Text, Container,
+  matchesKey, isKeyRelease, Key, truncateToWidth, visibleWidth, type Component, type OverlayHandle,
 } from '@coderai/pi-tui';
 import { colors, editorTheme, markdownTheme, refreshTerminalTheme } from './theme.js';
 import { sanitizeTerminalText, TerminalSanitizer } from './sanitize.js';
@@ -36,7 +35,7 @@ import { TaskOutputViewer, watchTaskOutput } from './task-output.js';
 import type { Session } from '@coderai/sdk';
 import { SubagentActivityStore, agentActivityText } from './subagent-activity.js';
 import { WelcomePanel } from './welcome.js';
-import { animationFrameRate, fullscreenUnavailable } from './terminal-preferences.js';
+import { animationFrameRate } from './terminal-preferences.js';
 import { PromptPrediction } from './prediction.js';
 import type { ClipboardCopyMethod } from '../clipboard-text.js';
 import type { SuggestFilesInput, SuggestFilesResult } from '@coderai/sdk';
@@ -62,7 +61,7 @@ export class TerminalView {
   private terminalFocused = true;
   onSessionReloaded?: () => void;
   onPreferencesChanged?: (config: TuiConfig) => void;
-  readonly tui: TuiMainScreen | TuiAltScreen;
+  readonly tui: TuiMainScreen;
   readonly editor: PromptEditor;
   readonly transcript: ConversationTranscript;
   readonly status: ActivityIndicator;
@@ -121,38 +120,13 @@ export class TerminalView {
   constructor(private readonly home: string, cwd: string, private commands: { name: string; description?: string }[], initial: TuiConfig = structuredClone(DEFAULT_TUI_CONFIG)) {
     this.preferences = initial;
     const terminal = new ProcessTerminal({ oscTimeout: 1000 });
-    this.fullscreenFallback = initial.tuiMode === 'fullscreen' ? fullscreenUnavailable() : undefined;
-    this.tui = initial.tuiMode === 'fullscreen' && !this.fullscreenFallback ? new TuiAltScreen(terminal, true, join(home, 'logs'), {
-      openUrl: url => { void openBrowser(url).then(opened => { if (!opened && !this.stopped) this.notice(`Could not open link. Open it manually: ${url}`); }).catch(error => this.error(error)); },
-      refocusMouseGuardMs: 200,
-      dimUnfocused: true,
-      copyOnSelect: initial.copyOnSelect,
-      selectableOverlay: () => {
-        const bounds = this.dialog?.overlay.getBounds();
-        if (!bounds || bounds.width <= 4 || bounds.height <= 2) return bounds;
-        return { row: bounds.row + 1, col: bounds.col + 2, height: bounds.height - 2, width: bounds.width - 4 };
-      },
-      beforeViewportInput: data => this.handlePredictionInput(data),
-      scrollToEndIndicator: () => chalk.hex(colors.primary)(' ↓ Jump to bottom '),
-      copySelection: async text => {
-        try {
-          const method = await copyTextToClipboard(text);
-          return method === 'osc52' ? 'Clipboard request sent (OSC 52)' : true;
-        } catch (error) { return error instanceof Error ? error.message : false; }
-      },
-      onRightClickPaste: () => {
-        const focused = this.tui instanceof TuiAltScreen ? this.tui.getFocusedComponent() : null;
-        void getNativeClipboard()?.getText().then(text => {
-          if (!text || this.stopped || !(this.tui instanceof TuiAltScreen) || this.tui.getFocusedComponent() !== focused) return;
-          focused?.handleInput?.(`\x1b[200~${text}\x1b[201~`); this.tui.requestRender();
-        }).catch(() => {});
-      },
-    }) : new TuiMainScreen(terminal, true, join(home, 'logs'));
+    this.fullscreenFallback = undefined;
+    this.tui = new TuiMainScreen(terminal, true, join(home, 'logs'));
     const fps = animationFrameRate();
     if (fps !== undefined) this.tui.setAnimationFrameRate(fps);
-    this.transcript = new ConversationTranscript(this.tui.mode === 'fullscreen' ? () => performance.now() : undefined);
+    this.transcript = new ConversationTranscript(undefined);
     this.status = new ActivityIndicator(() => this.tui.requestRender(), Date.now, this.tui);
-    markdownTerminal.fullscreen = this.tui.mode === 'fullscreen';
+    markdownTerminal.fullscreen = false;
     markdownTerminal.render = () => { if (!this.stopped) this.tui.requestRender(); };
     this.editor = new PromptEditor(this.tui, editorTheme);
     this.editor.onChange = text => { if (text) this.prediction.cancel('input'); };
@@ -160,18 +134,6 @@ export class TerminalView {
     this.setWorkspace(cwd);
     this.tui.addChild(this.welcome);
     this.tui.addChild(this.transcript); this.tui.addChild(this.todoPane); this.tui.addChild(this.queuePane); this.tui.addChild(this.status); this.tui.addChild(this.detachHint); this.tui.addChild(this.attachmentPane); this.tui.addChild(this.updates); this.tui.addChild(this.btwPane); this.tui.addChild(this.editor); this.tui.addChild(this.footer);
-    if (this.tui instanceof TuiAltScreen) {
-      const document = new Container(); document.addChild(this.welcome); document.addChild(this.transcript);
-      const scroll = new ScrollView(document, { follow: 'end', primary: true, scrollbar: 'auto' });
-      const dock = new VStack();
-      for (const component of [this.todoPane, this.queuePane, this.status, this.detachHint, this.attachmentPane, this.updates, this.btwPane]) dock.addChild(component, { shrink: 1, minSize: 0 });
-      dock.addChild(this.editor, { shrink: 0, minSize: 3 });
-      dock.addChild(this.footer, { shrink: 0, minSize: 1 });
-      const root = new VStack();
-      root.addChild(scroll, { basis: 0, grow: 1, minSize: 1 });
-      root.addChild(dock, { basis: 'auto', shrink: 1, minSize: 4 });
-      this.tui.setLayoutRoot(root);
-    }
     this.tui.setFocus(this.editor);
     const send = (text: string, oppositeFollowUp = false) => {
       if (this.dialog) {
@@ -188,18 +150,9 @@ export class TerminalView {
     };
     this.editor.onSubmit = send;
     this.tui.addInputListener(data => {
-      if (this.tui.mode === 'regular' && this.handlePredictionInput(data)) return { consume: true };
-      if (data === '/' && this.tui instanceof TuiAltScreen && !this.tui.isFollowingOutput && !this.tui.hasOverlay() && !this.dialog && !this.editor.getText()) { this.tui.openTranscriptSearch(); return { consume: true }; }
+      if (this.handlePredictionInput(data)) return { consume: true };
       if (data === '\x1b[I' || data === '\x1b[O') { this.terminalFocused = data === '\x1b[I'; return { consume: true }; }
-      if (this.tui instanceof TuiAltScreen && !isKeyRelease(data) &&
-          (matchesKey(data, Key.ctrl('c')) || matchesKey(data, Key.super('c'))) && this.tui.hasActiveSelection()) {
-        void this.tui.copyActiveSelectionToClipboard();
-        return { consume: true };
-      }
       if (this.dialog) {
-        if (this.tui instanceof TuiAltScreen && !isKeyRelease(data) && this.tui.hasActiveSelection()) {
-          this.tui.resetTextSelection(); this.tui.requestRender();
-        }
         if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl('c'))) {
           if (this.dialog.onCancel) this.dialog.onCancel(data);
           else this.dismissDialog();
@@ -271,8 +224,7 @@ export class TerminalView {
     this.prediction.cancel(matchesKey(data, Key.escape) ? 'escape' : matchesKey(data, Key.enter) ? 'submit' : 'input');
   }
   canShowPrediction(): boolean {
-    return !this.stopped && !this.dialog && !this.editor.getText() && this.tui.getFocusedComponent() === this.editor
-      && (!(this.tui instanceof TuiAltScreen) || this.tui.isFollowingOutput);
+    return !this.stopped && !this.dialog && !this.editor.getText() && this.tui.getFocusedComponent() === this.editor;
   }
   start(): void { this.started = true; this.tui.start(); this.tui.terminal.write('\x1b[?1004h'); this.status.start(); void this.refreshTheme(); }
   async refreshTheme(): Promise<void> { await refreshTerminalTheme(this.tui, this.home, () => !this.stopped); }
@@ -301,8 +253,7 @@ export class TerminalView {
     }
   }
   findTranscript(query: string): void {
-    if (this.tui instanceof TuiAltScreen) this.tui.openTranscriptSearch(query);
-    else this.notice('Transcript search is available in fullscreen mode.');
+    this.notice('Transcript search is unavailable (alt-screen removed).');
   }
 
   setCommands(commands: { name: string; description?: string }[], cwd: string, additionalDirs: readonly string[] = []): void { this.commands = commands; this.setWorkspace(cwd, additionalDirs); }
@@ -353,7 +304,7 @@ export class TerminalView {
   endShell(): void { if (this.shellOutput) this.transcript.removeChild(this.shellOutput); this.shellOutput = undefined; }
   clearTranscript(): void {
     this.transcript.clear();
-    if (this.tui instanceof TuiAltScreen) { this.tui.resetTextSelection(); this.tui.scrollToBottom(); }
+    this.transcript.clear();
     this.details = []; this.todoCards = []; this.updateExpandHint(); this.setTodos([]); this.refreshTranscript();
   }
   markdown(text: string): void {
@@ -385,14 +336,6 @@ export class TerminalView {
   replayMessage(message: ContextMessage): void { this.transcript.replayMessage(message); this.refreshTranscript(); }
   private refreshTranscript(): void {
     this.updateExpandHint(); this.tui.requestRender();
-    if (this.tui.mode !== 'fullscreen' || this.stopped) return;
-    if (this.transcript.isThinking && this.thinkingFrame === undefined) {
-      this.lastThinkingFrameSecond = this.transcript.thinkingSecond;
-      this.scheduleThinkingFrame();
-    }
-    else if (!this.transcript.isThinking && this.thinkingFrame !== undefined) {
-      this.tui.cancelAnimationFrame(this.thinkingFrame); this.thinkingFrame = undefined;
-    }
   }
   private scheduleThinkingFrame(): void {
     this.thinkingFrame = this.tui.requestAnimationFrame(() => {
@@ -419,11 +362,9 @@ export class TerminalView {
     const statusCommandChanged = config.statusLine.command !== this.preferences.statusLine.command;
     this.preferences = config;
     this.transcript.setPreferences(config.transcript);
-    if (this.tui instanceof TuiAltScreen) this.tui.setCopyOnSelect(config.copyOnSelect);
     this.setWorkspace(this.historyWorkspace, this.additionalDirs);
     this.editorCommand = config.editorCommand || undefined;
     this.editor.setDisablePasteBurst(config.disablePasteBurst);
-    setRenderLatex(config.renderLatex); setMermaidMode(config.markdown.mermaid);
     this.footer.setPreferences(config.statusLine);
     if (statusCommandChanged || (!this.statusCommand && config.statusLine.command)) {
       this.statusCommand?.dispose();
@@ -575,7 +516,6 @@ export class TerminalView {
     const answer = this.dialogs.then(() => {
       if (this.stopped) return '';
       this.prediction.cancel('dialog');
-      if (this.tui instanceof TuiAltScreen) this.tui.resetTextSelection();
       const draft = this.editor.getText();
       this.editor.setText('');
       this.setStatus(status);
@@ -585,7 +525,6 @@ export class TerminalView {
         this.dialog = { overlay, onCancel: options.onCancel, exitOnEof: options.exitOnEof, resolve: value => {
           options.onDismiss?.();
           overlay.hide();
-          if (this.tui instanceof TuiAltScreen) this.tui.resetTextSelection();
           if (!this.stopped) { this.tui.setFocus(this.editor); this.editor.setText(draft); }
           this.tui.requestRender();
           resolve(value);
@@ -613,23 +552,17 @@ export class TerminalView {
     });
     return panel!?.answers ?? null;
   }
-  async chooseMultiple(title: string, items: readonly { label: string; description?: string }[], otherLabel = 'Other', otherDescription = 'Enter a custom answer after selecting Done'): Promise<string[] | null> {
+  async chooseMultiple(title: string, items: readonly { label: string; description?: string }[]): Promise<string[] | null> {
     let picker: ChoiceDialog;
     const answer = await this.showDialog(finish => {
       picker = new ChoiceDialog(title, [
         ...items.map((item, index) => ({ value: String(index), label: item.label, description: item.description })),
-        ...(otherLabel ? [{ value: 'other', label: otherLabel, description: otherDescription }] : []),
         { value: '\0done', label: 'Done', description: 'Submit selected answers' },
       ], () => this.tui.terminal.rows, finish, () => this.tui.requestRender(), { multiple: true });
       return picker;
     }, '↑/↓ choose · Space/Enter toggle · Done submits · Esc cancel');
     if (answer !== '\0done') return null;
-    const values = picker!.values;
-    const result = values.filter(value => value !== 'other').map(value => items[Number(value)]!.label);
-    if (values.includes('other')) {
-      const other = (await this.ask('Enter your custom answer:', 'Enter answer · Esc dismiss')).trim();
-      if (other) result.push(other);
-    }
+    const result = picker!.values.map(value => items[Number(value)]!.label);
     return result.length ? result : null;
   }
 }

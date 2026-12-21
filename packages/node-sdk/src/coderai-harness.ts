@@ -1,17 +1,13 @@
-import { ErrorCodes, KimiError } from '#/errors';
+import { ErrorCodes, CoderaiError } from '#/errors';
 import type { ExperimentalFeatureState } from '#/flag';
 import type { ImageLimits } from '#/image';
 import { withTelemetryContext } from '#/telemetry';
 
-import { capabilityRpc, Session } from '#/session';
-import type { FeedbackSubmitInput } from '@coderai/agent-core-v2/app/auth/feedback';
-import type { KimiAuthFacade } from '#/auth';
+import { Session } from '#/session';
 import type { ConfigSectionChange, SDKRpcClientBase } from '#/rpc';
 import type {
   AuthenticateMcpServerOptions,
   AppMcpServerInspection,
-  CapabilityInstallOptions,
-  CapabilityStatus,
   ConfigDiagnostics,
   CreateSessionOptions,
   ExportSessionInput,
@@ -27,9 +23,9 @@ import type {
   ModelsDevProviderItem,
   GlobalMcpServerAuthStatus,
   InstallPluginInput,
-  KimiConfig,
-  KimiConfigPatch,
-  KimiHostIdentity,
+  CoderaiConfig,
+  CoderaiConfigPatch,
+  CoderaiHostIdentity,
   ListSessionsOptions,
   McpManagedServerInfo,
   McpServerConfig,
@@ -66,11 +62,10 @@ import type {
 } from '#/types';
 
 export interface CoderaiHarnessEnvironmentOptions {
-  readonly identity?: KimiHostIdentity;
+  readonly identity?: CoderaiHostIdentity;
   readonly uiMode?: string;
   readonly homeDir: string;
   readonly configPath: string;
-  readonly auth: KimiAuthFacade;
   readonly telemetry: TelemetryClient;
   readonly ensureConfigFile: () => Promise<void>;
   readonly onClose: () => void | Promise<void>;
@@ -86,15 +81,11 @@ export interface CoderaiHarnessEnvironmentOptions {
   readonly imageLimits?: ImageLimits | undefined;
 }
 
-/** @deprecated Use {@link CoderaiHarnessEnvironmentOptions}. */
-export type CoderaiHarnessRuntimeOptions = CoderaiHarnessEnvironmentOptions;
-
 export class CoderaiHarness {
   readonly homeDir: string;
   readonly configPath: string;
-  readonly auth: KimiAuthFacade;
 
-  private readonly identity: KimiHostIdentity | undefined;
+  private readonly identity: CoderaiHostIdentity | undefined;
   private readonly uiMode: string;
   private readonly telemetry: TelemetryClient;
   private readonly activeSessions = new Map<string, Session>();
@@ -122,7 +113,6 @@ export class CoderaiHarness {
     this.homeDir = options.homeDir;
     this.configPath = options.configPath;
     this.telemetry = options.telemetry;
-    this.auth = options.auth;
     this.ensureConfigFileImpl = options.ensureConfigFile;
     this.closeImpl = options.onClose;
     this.sessionStartedProperties = options.sessionStartedProperties ?? {};
@@ -347,14 +337,6 @@ export class CoderaiHarness {
     return this.rpc.generateSessionTitle(input);
   }
 
-  feedbackAvailability(modelAlias?: string, sessionId?: string) {
-    return this.rpc.feedbackAvailability(modelAlias, sessionId);
-  }
-
-  submitFeedback(input: FeedbackSubmitInput, modelAlias?: string) {
-    return this.rpc.submitFeedback(input, modelAlias);
-  }
-
   async exportSession(input: ExportSessionInput): Promise<ExportSessionResult> {
     const result = await this.rpc.exportSession({
       ...input,
@@ -478,24 +460,6 @@ export class CoderaiHarness {
   }
 
   /**
-   * App-global capability readiness and setup (the built-in product
-   * capabilities kimi-cu / kimi-webbridge), no session required. Routed
-   * through the same global channel as session capability calls; requires
-   * the v2 engine and throws on v1, which has no capability surface.
-   */
-  async listCapabilities(): Promise<readonly CapabilityStatus[]> {
-    return capabilityRpc(this.rpc).listCapabilities();
-  }
-
-  async getCapability(id: string): Promise<CapabilityStatus> {
-    return capabilityRpc(this.rpc).getCapability(id);
-  }
-
-  async installCapability(id: string, options?: CapabilityInstallOptions): Promise<CapabilityStatus> {
-    return capabilityRpc(this.rpc).installCapability(id, options);
-  }
-
-  /**
    * Trust state of `workDir` (agent-core-v2 only; the v1 engine reports an
    * always-trusted workspace). Querying may register the workDir as a
    * workspace, which session creation would do anyway. With `sessionId`, the
@@ -527,7 +491,7 @@ export class CoderaiHarness {
     return this.rpc.resolveSessionPlacement(workDir);
   }
 
-  async getConfig(options: GetConfigOptions = {}): Promise<KimiConfig> {
+  async getConfig(options: GetConfigOptions = {}): Promise<CoderaiConfig> {
     return this.rpc.getConfig(options);
   }
 
@@ -572,11 +536,11 @@ export class CoderaiHarness {
     await this.ensureConfigFileImpl();
   }
 
-  async setConfig(patch: KimiConfigPatch): Promise<KimiConfig> {
+  async setConfig(patch: CoderaiConfigPatch): Promise<CoderaiConfig> {
     return this.rpc.setConfig(patch);
   }
 
-  async removeProvider(providerId: string): Promise<KimiConfig> {
+  async removeProvider(providerId: string): Promise<CoderaiConfig> {
     return this.rpc.removeProvider(providerId);
   }
 
@@ -605,7 +569,7 @@ export class CoderaiHarness {
   }
 
   /**
-   * The unified MCP management view: user-level `<KIMI_CODE_HOME>/mcp.json`
+   * The unified MCP management view: user-level `<CODERAI_HOME>/mcp.json`
    * entries (mutable), plus read-only project-layer entries when `cwd` is
    * given and plugin-contributed entries — each tagged with its `source`,
    * `origin`, and `mutable` flag.
@@ -673,7 +637,7 @@ export class CoderaiHarness {
     try {
       const opened = await options.onAuthorizationUrl(started.authorizationUrl);
       if (opened === false) {
-        throw new KimiError(ErrorCodes.REQUEST_INVALID, 'MCP OAuth authorization was cancelled');
+        throw new CoderaiError(ErrorCodes.REQUEST_INVALID, 'MCP OAuth authorization was cancelled');
       }
       await this.rpc.completeGlobalMcpServerAuth(
         { flowId: started.flowId, timeoutMs: options.timeoutMs },
@@ -706,7 +670,7 @@ export class CoderaiHarness {
     try {
       const opened = await options.onAuthorizationUrl(started.authorizationUrl);
       if (opened === false) {
-        throw new KimiError(ErrorCodes.REQUEST_INVALID, 'MCP OAuth authorization was cancelled');
+        throw new CoderaiError(ErrorCodes.REQUEST_INVALID, 'MCP OAuth authorization was cancelled');
       }
       await this.rpc.completeMcpServerAuth(
         { flowId: started.flowId, timeoutMs: options.timeoutMs },
@@ -767,7 +731,7 @@ export class CoderaiHarness {
 
   private ensureOpen(): void {
     if (this.closing !== undefined) {
-      throw new KimiError(ErrorCodes.SESSION_CLOSED, 'Harness is closing');
+      throw new CoderaiError(ErrorCodes.SESSION_CLOSED, 'Harness is closing');
     }
   }
 
@@ -831,11 +795,11 @@ function stripLegacyKaosOptions<T extends object>(input: T): T {
 
 function normalizeSessionId(value: string): string {
   if (typeof value !== 'string') {
-    throw new KimiError(ErrorCodes.SESSION_ID_REQUIRED, 'Session id is required.');
+    throw new CoderaiError(ErrorCodes.SESSION_ID_REQUIRED, 'Session id is required.');
   }
   const normalized = value.trim();
   if (normalized.length === 0) {
-    throw new KimiError(ErrorCodes.SESSION_ID_EMPTY, 'Session id cannot be empty.');
+    throw new CoderaiError(ErrorCodes.SESSION_ID_EMPTY, 'Session id cannot be empty.');
   }
   return normalized;
 }

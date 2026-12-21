@@ -8,13 +8,11 @@ import {
   anthropicEndpoint,
   bedrockEndpoint,
   geminiEndpoint,
-  kimiEndpoint,
   openAIEndpoint,
   vertexEndpoint,
 } from '@coderai/core/llm/builtin/provider/endpoints';
 import { bedrockAnthropicRequester } from '@coderai/core/llm/builtin/provider/bedrock/anthropic';
 import { bedrockModelCapability } from '@coderai/core/llm/builtin/provider/bedrock/routing';
-import { kimiRequesters } from '@coderai/core/llm/builtin/provider/kimi/index';
 import type { ModelCapability } from '@coderai/core/llm/request';
 import type { LlmRequester } from '@coderai/core/llm/requester';
 
@@ -92,13 +90,6 @@ export function getProviderDefinitions(id: string): readonly ProviderDefinition[
 
 export function hasProviderDefinition(id: string): boolean {
   return providerDefinitions.has(id);
-}
-
-export function isOAuthCatalogVendor(id: string | undefined): boolean {
-  if (id === undefined) return false;
-  return getProviderDefinitions(id).some(
-    (definition) => definition.modelSource === 'oauth-catalog',
-  );
 }
 
 export function listProviderDefinitions(): readonly ProviderDefinition[] {
@@ -189,38 +180,4 @@ registerProviderDefinition({
   baseProtocol: 'google-genai',
   providerOptions: { vertexai: true },
   endpoint: vertexEndpoint,
-});
-
-registerProviderDefinition({
-  id: 'kimi',
-  baseProtocol: 'openai',
-  requester: kimiRequesters.openai,
-  thinkingDriven: true,
-  strictThinkingValidation: true,
-  endpoint: kimiEndpoint,
-  hostHeaders: 'full',
-  requestMetadata: true,
-  modelSource: 'oauth-catalog',
-});
-
-registerProviderDefinition({
-  id: 'kimi',
-  baseProtocol: 'anthropic',
-  requester: kimiRequesters.anthropic,
-  thinkingDriven: true,
-  endpoint: kimiEndpoint,
-  hostHeaders: 'full',
-  requestMetadata: true,
-  modelSource: 'oauth-catalog',
-});
-
-registerProviderDefinition({
-  id: 'kimi',
-  baseProtocol: 'openai_responses',
-  requester: kimiRequesters.openai_responses,
-  thinkingDriven: true,
-  endpoint: kimiEndpoint,
-  hostHeaders: 'full',
-  requestMetadata: true,
-  modelSource: 'oauth-catalog',
 });

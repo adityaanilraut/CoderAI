@@ -4,23 +4,23 @@ import { dirname } from 'node:path';
 
 import { parse as parseToml, stringify as stringifyToml, TomlError } from 'smol-toml';
 
-import { ErrorCodes, KimiError } from '#/errors';
+import { ErrorCodes, CoderaiError } from '#/errors';
 import { atomicWrite } from '#/utils/fs';
 
 import { applyEnvModelConfig, stripEnvModelConfig } from './env-model';
 import {
-  KimiConfigSchema,
+  CoderaiConfigSchema,
   formatConfigValidationError,
   getDefaultConfig,
   type BackgroundConfig,
   type ExperimentalConfig,
   type HookDefConfig,
   type ImageConfig,
-  type KimiConfig,
+  type CoderaiConfig,
   type LoopControl,
   type McpConfig,
   type ModelAlias,
-  type MoonshotServiceConfig,
+  type RemoteServiceConfig,
   type OAuthRef,
   type PermissionConfig,
   type ProviderConfig,
@@ -52,10 +52,10 @@ const V2_CONFIG_DOMAINS = [
   'task',
 ] as const;
 
-const DEFAULT_CONFIG_FILE_TEXT = `# ~/.kimi-code/config.toml
-# Environment settings for Kimi Code.
+const DEFAULT_CONFIG_FILE_TEXT = `# ~/.coderai/config.toml
+# Environment settings for CoderAI.
 # This file starts empty so built-in defaults can apply.
-# Login will populate managed Kimi provider and model entries.
+# Run \`coderai --setup\` to configure providers and models.
 `;
 
 export async function ensureConfigFile(filePath: string): Promise<void> {
@@ -72,7 +72,7 @@ export async function ensureConfigFile(filePath: string): Promise<void> {
   }
 }
 
-export function readConfigFile(filePath: string): KimiConfig {
+export function readConfigFile(filePath: string): CoderaiConfig {
   if (!existsSync(filePath)) {
     return getDefaultConfig();
   }
@@ -80,14 +80,14 @@ export function readConfigFile(filePath: string): KimiConfig {
   return parseConfigString(text, filePath);
 }
 
-export function readConfigFileForUpdate(filePath: string): KimiConfig {
+export function readConfigFileForUpdate(filePath: string): CoderaiConfig {
   try {
     return readConfigFile(filePath);
   } catch (error) {
-    if (error instanceof KimiError && error.code === ErrorCodes.CONFIG_INVALID) {
-      throw new KimiError(
+    if (error instanceof CoderaiError && error.code === ErrorCodes.CONFIG_INVALID) {
+      throw new CoderaiError(
         ErrorCodes.CONFIG_INVALID,
-        `Cannot change settings while ${filePath} is invalid — fix it first (run \`kimi doctor\` for details).`,
+        `Cannot change settings while ${filePath} is invalid — fix it first (run \`coderai doctor\` for details).`,
         { cause: error },
       );
     }
@@ -95,18 +95,11 @@ export function readConfigFileForUpdate(filePath: string): KimiConfig {
   }
 }
 
-export function loadRuntimeConfig(
-  filePath: string,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): KimiConfig {
-  return applyEnvModelConfig(readConfigFile(filePath), env);
-}
-
 export interface RuntimeConfigLoadResult {
-  readonly config: KimiConfig;
+  readonly config: CoderaiConfig;
   readonly fileWarnings: readonly string[];
   readonly envWarnings: readonly string[];
-  readonly fileError?: KimiError;
+  readonly fileError?: CoderaiError;
 }
 
 export interface ConfigDiagnostics {
@@ -118,14 +111,14 @@ export function loadRuntimeConfigSafe(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): RuntimeConfigLoadResult {
   const fileWarnings: string[] = [];
-  let fileError: KimiError | undefined;
+  let fileError: CoderaiError | undefined;
   let config = getDefaultConfig();
 
   let text: string | undefined;
   try {
     text = existsSync(filePath) ? readFileSync(filePath, 'utf-8') : undefined;
   } catch (error) {
-    fileError = new KimiError(
+    fileError = new CoderaiError(
       ErrorCodes.CONFIG_INVALID,
       `Failed to read ${filePath}: ${describeUnknownError(error)}`,
       { cause: error },
@@ -138,7 +131,7 @@ export function loadRuntimeConfigSafe(
     try {
       data = parseToml(text) as Record<string, unknown>;
     } catch (error) {
-      fileError = new KimiError(
+      fileError = new CoderaiError(
         ErrorCodes.CONFIG_INVALID,
         `Invalid TOML in ${filePath}: ${describeUnknownError(error)}`,
         { cause: error },
@@ -151,7 +144,7 @@ export function loadRuntimeConfigSafe(
       transformed['raw'] = raw;
       const salvaged = salvageConfigData(transformed);
       if (salvaged.config === undefined) {
-        fileError = new KimiError(
+        fileError = new CoderaiError(
           ErrorCodes.CONFIG_INVALID,
           `Invalid configuration in ${filePath}: ${formatConfigValidationError(salvaged.error)}`,
           { cause: salvaged.error },
@@ -163,7 +156,7 @@ export function loadRuntimeConfigSafe(
         config = salvaged.config;
         if (salvaged.dropped.length > 0) {
           fileWarnings.push(
-            `Ignored invalid config in ${filePath}: ${salvaged.dropped.join(', ')}. Run \`kimi doctor\` for details.`,
+            `Ignored invalid config in ${filePath}: ${salvaged.dropped.join(', ')}. Run \`coderai doctor\` for details.`,
           );
         }
       }
@@ -175,7 +168,7 @@ export function loadRuntimeConfigSafe(
     config = applyEnvModelConfig(config, env);
   } catch (error) {
     envWarnings.push(
-      `Ignoring KIMI_MODEL_* environment overrides: ${describeUnknownError(error)}`,
+      `Ignoring CODERAI_MODEL_* environment overrides: ${describeUnknownError(error)}`,
     );
   }
 
@@ -185,7 +178,7 @@ export function loadRuntimeConfigSafe(
 const ENTRY_KEYED_SECTIONS = new Set(['providers', 'models']);
 
 interface SalvageResult {
-  readonly config: KimiConfig | undefined;
+  readonly config: CoderaiConfig | undefined;
   readonly dropped: readonly string[];
   readonly error?: unknown;
 }
@@ -193,7 +186,7 @@ interface SalvageResult {
 function salvageConfigData(transformed: Record<string, unknown>): SalvageResult {
   const dropped: string[] = [];
   for (;;) {
-    const result = KimiConfigSchema.safeParse(transformed);
+    const result = CoderaiConfigSchema.safeParse(transformed);
     if (result.success) {
       return { config: result.data, dropped };
     }
@@ -236,7 +229,7 @@ function describeTomlSyntaxError(error: unknown): string {
   return firstLine;
 }
 
-export function parseConfigString(tomlText: string, filePath = 'config.toml'): KimiConfig {
+export function parseConfigString(tomlText: string, filePath = 'config.toml'): CoderaiConfig {
   if (tomlText.trim().length === 0) {
     return getDefaultConfig();
   }
@@ -245,7 +238,7 @@ export function parseConfigString(tomlText: string, filePath = 'config.toml'): K
   try {
     data = parseToml(tomlText) as Record<string, unknown>;
   } catch (error) {
-    throw new KimiError(ErrorCodes.CONFIG_INVALID, `Invalid TOML in ${filePath}: ${error instanceof Error ? error.message : String(error)}`, {
+    throw new CoderaiError(ErrorCodes.CONFIG_INVALID, `Invalid TOML in ${filePath}: ${error instanceof Error ? error.message : String(error)}`, {
       cause: error,
     });
   }
@@ -253,15 +246,15 @@ export function parseConfigString(tomlText: string, filePath = 'config.toml'): K
   return parseConfigData(data, filePath);
 }
 
-function parseConfigData(data: Record<string, unknown>, filePath: string): KimiConfig {
+function parseConfigData(data: Record<string, unknown>, filePath: string): CoderaiConfig {
   const raw = cloneRecord(data);
   const transformed = transformTomlData(data);
   transformed['raw'] = raw;
 
   try {
-    return KimiConfigSchema.parse(transformed);
+    return CoderaiConfigSchema.parse(transformed);
   } catch (error) {
-    throw new KimiError(ErrorCodes.CONFIG_INVALID, `Invalid configuration in ${filePath}: ${formatConfigValidationError(error)}`, {
+    throw new CoderaiError(ErrorCodes.CONFIG_INVALID, `Invalid configuration in ${filePath}: ${formatConfigValidationError(error)}`, {
       cause: error,
     });
   }
@@ -433,13 +426,13 @@ function transformLoopControlData(data: Record<string, unknown>): Record<string,
   return out;
 }
 
-export async function writeConfigFile(filePath: string, config: KimiConfig): Promise<void> {
+export async function writeConfigFile(filePath: string, config: CoderaiConfig): Promise<void> {
   const validated = validateConfig(stripEnvModelConfig(config));
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
   await atomicWrite(filePath, `${stringifyToml(configToTomlData(validated))}\n`);
 }
 
-export function configToTomlData(config: KimiConfig): Record<string, unknown> {
+export function configToTomlData(config: CoderaiConfig): Record<string, unknown> {
   const out = cloneRecord(config.raw);
 
   delete out['default_yolo'];
@@ -448,7 +441,7 @@ export function configToTomlData(config: KimiConfig): Record<string, unknown> {
   delete out['default_thinking'];
   delete out['defaultThinking'];
 
-  const scalarFields: (keyof KimiConfig)[] = [
+  const scalarFields: (keyof CoderaiConfig)[] = [
     'defaultProvider',
     'defaultModel',
     'planMode',
@@ -555,7 +548,6 @@ const PROVIDER_CREDENTIAL_FIELDS = [
   'oauth',
   'apiKeyEnv',
   'searchUrl',
-  'feedbackUrl',
 ] as const;
 
 function modelToToml(model: ModelAlias, rawModel: unknown): Record<string, unknown> {
@@ -629,20 +621,20 @@ function permissionRuleToToml(
 
 function servicesToToml(services: ServicesConfig, rawServices: unknown): Record<string, unknown> {
   const out = cloneRecord(rawServices);
-  if (services.moonshotSearch !== undefined) {
-    out['moonshot_search'] = serviceToToml(services.moonshotSearch);
+  if (services.webSearch !== undefined) {
+    out['web_search'] = serviceToToml(services.webSearch);
   } else {
-    delete out['moonshot_search'];
+    delete out['web_search'];
   }
-  if (services.moonshotFetch !== undefined) {
-    out['moonshot_fetch'] = serviceToToml(services.moonshotFetch);
+  if (services.webFetch !== undefined) {
+    out['web_fetch'] = serviceToToml(services.webFetch);
   } else {
-    delete out['moonshot_fetch'];
+    delete out['web_fetch'];
   }
   return out;
 }
 
-function serviceToToml(service: MoonshotServiceConfig): Record<string, unknown> {
+function serviceToToml(service: RemoteServiceConfig): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(service)) {
     if (key === 'oauth' && value !== undefined) {

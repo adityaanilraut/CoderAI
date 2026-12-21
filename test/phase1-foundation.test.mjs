@@ -31,7 +31,6 @@ await build({
     export { contentsOf } from './packages/core/src/llm/requester.ts';
     export * from './packages/agent-core-v2/src/agent/media/mediaRef.ts';
     export * from './packages/agent-core-v2/src/agent/tools/read-media-file/readMediaFileTool.ts';
-    export * from './packages/klient/src/contract/agent/schemas.ts';
     export { clients } from '@google/genai';
   ` },
   outfile: entry, bundle: true, platform: 'node', format: 'esm', target: 'node24',
@@ -50,7 +49,6 @@ await build({
   } }, ...engineBundlePlugins()],
 });
 const api = await import(entry);
-api.configureTextBuildWorkerRuntime(resolve('dist/text-build-worker.mjs'));
 after(() => rm(dir, { recursive: true, force: true }));
 
 const capability = { image_in: false, video_in: false, audio_in: false, thinking: false, tool_use: true, max_context_tokens: 100000 };
@@ -76,7 +74,7 @@ test('setup saves a custom search endpoint and keeps Finish setup visible in sma
     getConfig: async () => ({ providers: {}, models: {} }),
     setConfig: async patch => { saved = patch; },
   } }, prompt);
-  assert.deepEqual(saved, { services: { moonshotSearch: { baseUrl: 'https://search.example.test/search', apiKey: 'test-search-key' } } });
+  assert.deepEqual(saved, { services: { webSearch: { baseUrl: 'https://search.example.test/search', apiKey: 'test-search-key' } } });
   assert.ok(questions.some(item => item.question.includes('Search API key') && item.secret));
   const lines = setupMenuLines({ title: 'Setup', items: [
     ...Array.from({ length: 9 }, (_, index) => ({ label: `Option ${index + 1}`, index })), { label: 'Finish setup', index: -1 },
@@ -169,10 +167,10 @@ test('all 20 engine hook events and V2 configuration domains survive SDK validat
     agentIdentity: { name: 'Local' }, modelOverrides: { maxCompletionTokens: 2345 },
     extraAgentDirs: ['/tmp/agents'], identity: { name: 'CoderAI', slug: 'coderai' }, database: { search: false },
   };
-  const patch = api.KimiConfigPatchSchema.parse({ ...domains, hooks });
-  const projected = api.resolvedConfigToKimiConfig({ providers: {}, ...patch });
+  const patch = api.CoderaiConfigPatchSchema.parse({ ...domains, hooks });
+  const projected = api.resolvedConfigToCoderaiConfig({ providers: {}, ...patch });
   assert.deepEqual(projected, { providers: {}, ...patch });
-  const encoded = api.configToTomlData(api.KimiConfigSchema.parse(projected));
+  const encoded = api.configToTomlData(api.CoderaiConfigSchema.parse(projected));
   const restored = api.parseConfigString(stringify(encoded));
   for (const [key, value] of Object.entries(domains)) assert.deepEqual(restored[key], value, key);
   assert.deepEqual(restored.hooks, hooks);
@@ -184,19 +182,18 @@ test('audio suffixes, daemon references and prompt validation preserve audio par
   }
   const part = { type: 'audio_url', audioUrl: { url: api.buildDaemonFileUrl('audio-id') } };
   assert.deepEqual(api.daemonFileRefFromPart(part), { kind: 'audio', ref: { fileId: 'audio-id' } });
-  assert.deepEqual(api.promptPartSchema.parse(part), part);
 });
 
 test('persisted cron and model overrides remain separate from temporary environment overrides', async t => {
   const f = await fixture(); t.after(f.cleanup);
   const path = join(f.home, 'config.toml');
   await writeFile(path, '[cron]\ndisabled = false\n[model_overrides]\nmax_completion_tokens = 512\ntop_p = 0.75\n');
-  const previous = { cron: process.env.KIMI_DISABLE_CRON, tokens: process.env.KIMI_MODEL_MAX_COMPLETION_TOKENS };
+  const previous = { cron: process.env.CODERAI_DISABLE_CRON, tokens: process.env.CODERAI_MODEL_MAX_COMPLETION_TOKENS };
   let harness;
   try {
-    process.env.KIMI_DISABLE_CRON = '1';
-    process.env.KIMI_MODEL_MAX_COMPLETION_TOKENS = '1024';
-    harness = api.createCoderaiHarness({ homeDir: f.home, configPath: path, identity: { productName: 'coderai-test', version: '0.1.0', platform: 'kimi_code_cli' } });
+    process.env.CODERAI_DISABLE_CRON = '1';
+    process.env.CODERAI_MODEL_MAX_COMPLETION_TOKENS = '1024';
+    harness = api.createCoderaiHarness({ homeDir: f.home, configPath: path, identity: { productName: 'coderai-test', version: '0.1.0', platform: 'coderai_cli' } });
     const config = await harness.getConfig();
     assert.equal(config.cron.disabled, true);
     assert.equal(config.modelOverrides.maxCompletionTokens, 1024);
@@ -208,8 +205,8 @@ test('persisted cron and model overrides remain separate from temporary environm
     assert.equal(persisted.modelOverrides.topP, 0.75);
   } finally {
     await harness?.close();
-    if (previous.cron === undefined) delete process.env.KIMI_DISABLE_CRON; else process.env.KIMI_DISABLE_CRON = previous.cron;
-    if (previous.tokens === undefined) delete process.env.KIMI_MODEL_MAX_COMPLETION_TOKENS; else process.env.KIMI_MODEL_MAX_COMPLETION_TOKENS = previous.tokens;
+    if (previous.cron === undefined) delete process.env.CODERAI_DISABLE_CRON; else process.env.CODERAI_DISABLE_CRON = previous.cron;
+    if (previous.tokens === undefined) delete process.env.CODERAI_MODEL_MAX_COMPLETION_TOKENS; else process.env.CODERAI_MODEL_MAX_COMPLETION_TOKENS = previous.tokens;
   }
 });
 
@@ -238,7 +235,7 @@ test('SDK custom tools execute, replace, fail, reload and unregister with sessio
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     res.end(`data: ${JSON.stringify({ id: 'sdk', choices: [{ index: 0, delta, finish_reason: null }] })}\n\ndata: ${JSON.stringify({ id: 'sdk', choices: [{ index: 0, delta: {}, finish_reason: call ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`);
   });
-  const harness = api.createCoderaiHarness({ homeDir: f.home, configPath: join(f.home, 'config.toml'), identity: { productName: 'coderai-test', version: '0.1.0', platform: 'kimi_code_cli' } });
+  const harness = api.createCoderaiHarness({ homeDir: f.home, configPath: join(f.home, 'config.toml'), identity: { productName: 'coderai-test', version: '0.1.0', platform: 'coderai_cli' } });
   // Session shutdown can still flush journal records after turn.ended.
   t.after(async () => {
     try { await harness.close(); } finally { await f.cleanup(); }
@@ -352,7 +349,7 @@ test('WebSearch works with a custom API-key endpoint and reports its status in d
   assert.doesNotMatch(result.stdout + result.stderr, /search-test-secret/);
   // The same endpoint works from the saved TOML service domain without env.
   delete f.env.CODERAI_SEARCH_BASE_URL; delete f.env.CODERAI_SEARCH_API_KEY;
-  await writeFile(join(f.home, 'config.toml'), `[services.moonshot_search]\nbase_url = ${JSON.stringify(`${f.env.CODERAI_MODEL_BASE_URL.replace('/v1', '')}/search`)}\napi_key = "saved-search-key"\n`);
+  await writeFile(join(f.home, 'config.toml'), `[services.web_search]\nbase_url = ${JSON.stringify(`${f.env.CODERAI_MODEL_BASE_URL.replace('/v1', '')}/search`)}\napi_key = "saved-search-key"\n`);
   result = await f.run(['--yolo', '--json', '-p', 'Search using the saved endpoint']);
   assert.equal(result.code, 0, result.stderr);
   assert.equal(searchRequests.at(-1).authorization, 'Bearer saved-search-key');

@@ -1,16 +1,15 @@
 import {
   refreshProviderModels,
-  type ManagedKimiConfigShape,
-  type ManagedKimiOAuthRef,
+  type RegistryConfigShape,
+  type RegistryOAuthRef,
   type RefreshProviderHost,
   type RefreshResult,
-} from '@coderai/oauth';
+} from '#/llm-adapter/registry/index';
 import { LifecycleScope } from '#/app/scopes';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
-import { IOAuthService } from '#/app/auth/auth';
 import { AuthErrors } from '#/app/auth/errors';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IConfigService } from '#/app/config/config';
@@ -21,7 +20,6 @@ import { effectiveModelConfig } from '#/llm-adapter/model/model-auth';
 import {
   IProviderService,
   type ModelSource,
-  type OAuthRef,
   type ProviderConfig,
 } from '#/llm-adapter/provider/provider';
 import { getProviderDefinition } from '#/llm-adapter/provider/provider-definition';
@@ -44,7 +42,7 @@ interface StaticExclusion {
   readonly providers: Readonly<Record<string, ProviderConfig>>;
   readonly models: Readonly<Record<string, ModelRecord>>;
   readonly defaultModel?: string;
-  readonly thinking?: ManagedKimiConfigShape['thinking'];
+  readonly thinking?: RegistryConfigShape['thinking'];
 }
 
 const EMPTY_EXCLUSION: StaticExclusion = { providers: {}, models: {} };
@@ -61,7 +59,6 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
   constructor(
     @IProviderService private readonly providerService: IProviderService,
     @IConfigService private readonly config: IConfigService,
-    @IOAuthService private readonly oauth: IOAuthService,
     @IEventService private readonly events: IEventService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
   ) {
@@ -153,7 +150,7 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       }
     }
     const defaultModel = this.config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
-    const thinking = this.config.inspect<ManagedKimiConfigShape['thinking']>(
+    const thinking = this.config.inspect<RegistryConfigShape['thinking']>(
       THINKING_SECTION,
     ).userValue;
     return {
@@ -185,29 +182,29 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     };
   }
 
-  private readUserConfigShape(exclusion: StaticExclusion = EMPTY_EXCLUSION): ManagedKimiConfigShape {
+  private readUserConfigShape(exclusion: StaticExclusion = EMPTY_EXCLUSION): RegistryConfigShape {
     const providers =
       this.config.inspect<Record<string, ProviderConfig>>(PROVIDERS_SECTION).userValue ?? {};
     const models =
       this.config.inspect<Record<string, ModelRecord>>(MODELS_SECTION).userValue ?? {};
     const defaultModel = this.config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
     const thinking =
-      this.config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
+      this.config.inspect<RegistryConfigShape['thinking']>(THINKING_SECTION).userValue;
     const visibleModels = withoutKeys(models, exclusion.models);
     const excludedDefaultModel = exclusion.defaultModel;
     const excludedDefaultRecord =
       excludedDefaultModel !== undefined ? models[excludedDefaultModel] : undefined;
     return {
-      providers: withoutKeys(providers, exclusion.providers) as ManagedKimiConfigShape['providers'],
+      providers: withoutKeys(providers, exclusion.providers) as RegistryConfigShape['providers'],
       models: (excludedDefaultModel !== undefined && excludedDefaultRecord !== undefined
         ? { ...visibleModels, [excludedDefaultModel]: excludedDefaultRecord }
-        : visibleModels) as ManagedKimiConfigShape['models'],
+        : visibleModels) as RegistryConfigShape['models'],
       defaultModel,
       thinking: thinking === undefined ? undefined : { ...thinking },
     };
   }
 
-  private shapeWithoutProvider(providerId: string): Promise<ManagedKimiConfigShape> {
+  private shapeWithoutProvider(providerId: string): Promise<RegistryConfigShape> {
     const current = this.readUserConfigShape();
     const providers = current.providers as Record<string, ProviderConfig>;
     const restProviders = Object.fromEntries(
@@ -221,14 +218,14 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
       ...current,
       providers: restProviders,
       models: restModels,
-    } as ManagedKimiConfigShape);
+    } as RegistryConfigShape);
   }
 
   private async applyRefreshPatch(
-    patch: ManagedKimiConfigShape,
+    patch: RegistryConfigShape,
     exclusion: StaticExclusion,
     expectedValues: Record<string, unknown>,
-  ): Promise<ManagedKimiConfigShape> {
+  ): Promise<RegistryConfigShape> {
     const userProviders =
       this.config.inspect<Record<string, ProviderConfig>>(PROVIDERS_SECTION).userValue ?? {};
     const userModels =
@@ -259,12 +256,12 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
     return {
       providers:
         patch.providers !== undefined
-          ? ({ ...exclusion.providers, ...patch.providers } as ManagedKimiConfigShape['providers'])
-          : (userProviders as ManagedKimiConfigShape['providers']),
+          ? ({ ...exclusion.providers, ...patch.providers } as RegistryConfigShape['providers'])
+          : (userProviders as RegistryConfigShape['providers']),
       models:
         patch.models !== undefined
-          ? ({ ...exclusion.models, ...patch.models } as ManagedKimiConfigShape['models'])
-          : (userModels as ManagedKimiConfigShape['models']),
+          ? ({ ...exclusion.models, ...patch.models } as RegistryConfigShape['models'])
+          : (userModels as RegistryConfigShape['models']),
       defaultModel:
         'defaultModel' in patch
           ? restoreDefault
@@ -276,24 +273,17 @@ export class ProviderDiscoveryService extends Disposable implements IProviderDis
           ? restoreDefault
             ? exclusion.thinking
             : patch.thinking
-          : this.config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue,
+          : this.config.inspect<RegistryConfigShape['thinking']>(THINKING_SECTION).userValue,
     };
   }
 
   private async resolveOAuthToken(
     providerName: string,
-    oauthRef?: ManagedKimiOAuthRef,
+    _oauthRef?: RegistryOAuthRef,
   ): Promise<string> {
-    const tokenProvider = this.oauth.resolveTokenProvider(
-      providerName,
-      oauthRef as unknown as OAuthRef | undefined,
-    );
-    if (tokenProvider === undefined) {
-      throw new Error2(AuthErrors.codes.AUTH_TOKEN_MISSING, 'OAuth token provider is not configured.', {
-        details: { provider_id: providerName },
-      });
-    }
-    return tokenProvider.getAccessToken();
+    throw new Error2(AuthErrors.codes.AUTH_TOKEN_MISSING, 'OAuth token provider is not configured.', {
+      details: { provider_id: providerName },
+    });
   }
 }
 

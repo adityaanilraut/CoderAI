@@ -21,7 +21,7 @@ const fileItem = (name: string, quoted: boolean) => ({
 // Complete only the first argument so free-form text is never replaced.
 const argumentsByCommand: Record<string, readonly string[]> = {
   plan: ['on', 'off', 'show', 'clear'], swarm: ['on', 'off', 'status'],
-  tower: ['on', 'off', 'status', 'teardown'], yolo: ['on', 'off', 'status'],
+  yolo: ['on', 'off', 'status'],
   permissions: ['manual', 'yolo', 'auto'], theme: ['auto', 'dark', 'light'],
   goal: ['status', 'pause', 'resume', 'cancel', 'next', 'replace'],
   queue: ['clear', 'remove'], attach: ['list', 'clear', 'remove'],
@@ -37,7 +37,7 @@ const hints: Record<string, string> = {
   attach: '[path|list|clear|remove NUMBER]', goal: '<objective|action>',
 };
 
-export function commandCompletion(commands: { name: string; description?: string }[]) {
+function commandCompletion(commands: { name: string; description?: string }[]) {
   return commands.map(command => {
     const choices = argumentsByCommand[command.name];
     return {

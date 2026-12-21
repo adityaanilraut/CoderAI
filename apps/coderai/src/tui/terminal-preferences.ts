@@ -15,7 +15,7 @@ export function fullscreenUnavailable(env = process.env, controlMode = () => {
   }
 }
 
-export function animationFrameRate(value = process.env['KIMI_CODE_TUI_ANIMATION_FPS']): number | undefined {
+export function animationFrameRate(value = process.env['CODERAI_TUI_ANIMATION_FPS']): number | undefined {
   const fps = Number(value);
   return Number.isInteger(fps) && fps >= 1 && fps <= MAX_ANIMATION_FRAME_RATE ? fps : undefined;
 }

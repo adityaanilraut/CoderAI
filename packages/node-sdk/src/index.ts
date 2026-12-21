@@ -1,90 +1,34 @@
 export { CoderaiHarness } from '#/coderai-harness';
-export type {
-  CoderaiHarnessEnvironmentOptions,
-  CoderaiHarnessRuntimeOptions,
-} from '#/coderai-harness';
+export type { CoderaiHarnessEnvironmentOptions } from '#/coderai-harness';
 export { Session } from '#/session';
-export { KimiAuthFacade } from '#/auth';
 export {
   createCoderaiHarness,
   SDKRpcClientV2,
   type SDKRpcClientV2Options,
 } from '#/sdk-rpc-client-v2';
-export {
-  createKimiConfigRpc,
-  KimiConfigRpcClient,
-  type KimiConfigRpc,
-  type KimiConfigValidationIssue,
-  type KimiConfigValidationPathSegment,
-  type ResolveKimiConfigPathInput,
-  type ValidateKimiConfigTomlInput,
-} from '#/config-rpc';
 export { SDKRpcClientBase } from '#/rpc';
 export type { ConfigSectionChange } from '#/rpc';
-export { KimiForCodingProvider } from '#/kimi-code-model-provider';
-export type { KimiForCodingProviderOptions } from '#/kimi-code-model-provider';
 
-export {
-  applyCatalogProvider,
-  catalogBaseUrl,
-  catalogModelToAlias,
-  catalogProviderModels,
-  CatalogFetchError,
-  RegistryImportError,
-  DEFAULT_CATALOG_URL,
-  fetchCatalog,
-  inferWireType,
-  loadBuiltInCatalog,
-  resolveCatalogImport,
-} from '#/catalog';
-export type {
-  ApplyCatalogProviderOptions,
-  Catalog,
-  CatalogImportInvalidReason,
-  CatalogImportResolution,
-  CatalogModel,
-  CatalogProviderEntry,
-  FetchCatalogOptions,
-} from '#/catalog';
+export { RegistryImportError } from '#/catalog';
 
 export {
   ErrorCodes,
-  KimiError,
-  type KimiErrorCode,
-  type KimiErrorInfo,
-  type KimiErrorOptions,
-  type KimiErrorPayload,
-  KIMI_ERROR_INFO,
-  fromKimiErrorPayload,
-  isKimiError,
-  toKimiErrorPayload,
+  CoderaiError,
+  type CoderaiErrorCode,
+  type CoderaiErrorInfo,
+  type CoderaiErrorOptions,
+  type CoderaiErrorPayload,
+  CODERAI_ERROR_INFO,
+  fromCoderaiErrorPayload,
+  isCoderaiError,
+  toCoderaiErrorPayload,
 } from '#/errors';
 
 export {
-  flushDiagnosticLogs,
-  flushDiagnosticLogsSync,
   log,
-  redact,
   resolveGlobalLogPath,
 } from '#/logging/index';
-export {
-  computeUpdateStatus,
-  isMissingMarketplaceTokenError,
-  isTrustedPluginMarketplaceUrl,
-  KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV,
-  parsePluginMarketplace,
-  marketplaceEntryInstallableOnHost,
-  marketplaceEntrySupportsClient,
-  marketplaceEntryVisibleOnHost,
-  pluginClientForIdentity,
-  PLUGIN_MARKETPLACE_CLASSIFICATIONS,
-  PLUGIN_MARKETPLACE_CLIENTS,
-  PLUGIN_MARKETPLACE_TIERS,
-  readPluginMarketplace,
-  withLatestVersions,
-} from '@coderai/agent-core-v2/app/plugin/marketplace';
-export { PluginAvailabilityStore } from '@coderai/agent-core-v2/app/plugin/availability';
-export { resolveKimiHome } from '@coderai/agent-core-v2';
+export { resolveCoderaiHome } from '@coderai/agent-core-v2';
 export { sameDir } from '@coderai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 
@@ -92,9 +36,6 @@ export { effectiveModelAlias, loadRuntimeConfigSafe } from '#/config/index';
 export { resolveConfigPath } from '@coderai/agent-core-v2';
 export { limitAgentReplayByTurns } from '#/replay';
 export { parseAgentFileText, resolveAgentPath } from '@coderai/agent-core-v2';
-export { SECONDARY_DERIVED_MODEL_ALIAS } from '#/config/index';
-
-export { installGlobalProxyDispatcher } from '#/proxy';
 
 export {
   buildImageCompressionCaption,
@@ -140,27 +81,8 @@ export type {
   MediaKind,
 } from '@coderai/agent-core-v2/agent/media/mediaRef';
 
-export type {
-  FeedbackAttachmentLevel,
-  FeedbackAvailability,
-  FeedbackSessionPreview,
-  FeedbackSubmitInput,
-  FeedbackSubmitResult,
-} from '@coderai/agent-core-v2/app/auth/feedback';
-export type { KimiAuthLoginResult, KimiAuthLogoutResult } from '#/auth';
-
 export * from '#/events';
 export type * from '#/types';
-
-export { configureTextBuildWorkerRuntime } from '@coderai/minidb/worker-runtime';
-
-// Compatibility aliases for integrations using the original SDK names.
-export { CoderaiHarness as KimiHarness } from '#/coderai-harness';
-export type {
-  CoderaiHarnessEnvironmentOptions as KimiHarnessEnvironmentOptions,
-  CoderaiHarnessRuntimeOptions as KimiHarnessRuntimeOptions,
-} from '#/coderai-harness';
-export { createCoderaiHarness as createKimiHarness } from '#/sdk-rpc-client-v2';
 
 export { detectFileType, MEDIA_SNIFF_BYTES } from '@coderai/agent-core-v2/agent/media/file-type';
 export { McpServerConfigSchema } from '@coderai/agent-core-v2/mcpCore/config-schema';

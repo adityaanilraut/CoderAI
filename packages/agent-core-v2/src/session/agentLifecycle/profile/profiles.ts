@@ -36,18 +36,6 @@ const AGENT_TOOLS = [
   'GetGoal',
   'SetGoalBudget',
   'UpdateGoal',
-  'TowerInit',
-  'TowerPlan',
-  'TowerSpawn',
-  'TowerMerge',
-  'TowerRebase',
-  'TowerTeardown',
-  'TowerSend',
-  'TowerInbox',
-  'TowerFinding',
-  'TowerReview',
-  'TowerMission',
-  'TowerStatus',
   'mcp__*',
 ] as const;
 

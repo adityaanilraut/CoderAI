@@ -12,7 +12,7 @@ export type Prompt = ((question: string, secret?: boolean) => Promise<string>) &
   dispose?: () => void;
 };
 export class SetupCancelled extends Error {}
-export const setupAbort = () => Object.assign(new Error('Setup cancelled.'), { name: 'AbortError' });
+const setupAbort = () => Object.assign(new Error('Setup cancelled.'), { name: 'AbortError' });
 export const singleLine = (text: string) => sanitizeTerminalText(text).replace(/[\n\t]/g, ' ');
 
 export function setupMenuLines(state: {

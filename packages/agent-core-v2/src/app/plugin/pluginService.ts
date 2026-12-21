@@ -1,5 +1,3 @@
-import { KIMI_CODE_PROVIDER_NAME } from '@coderai/oauth';
-
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Service } from '#/_base/di/service';
 import { AsyncEmitter, Emitter, type Event } from '#/_base/event';
@@ -7,32 +5,20 @@ import { ILogService } from '#/_base/log/log';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { IRegionService } from '#/app/region/region';
 import { LifecycleScope } from '#/app/scopes';
 import type { PluginToggleEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
-import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
+import { BugIndicatingError, Error2, PluginErrors } from '#/errors';
 import { IProviderService } from '#/llm-adapter/provider/provider';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
-import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';
 import { PluginManager } from './manager';
-import {
-  pluginClientForIdentity,
-  type PluginClient,
-  type PluginMarketplace,
-} from './marketplace';
-import {
-  type MarketplacePluginInstall,
-  PluginMarketplaceService,
-} from './marketplaceService';
 import {
   type GetPluginInfoInput,
   type InstallPluginInput,
-  type PreviewPluginInput,
   IPluginService,
   type RemovePluginInput,
   type SetPluginEnabledInput,
@@ -42,7 +28,6 @@ import { normalizePluginId } from './types';
 import type {
   EnabledPluginSessionStart,
   EnabledPluginSystemPrompt,
-  PluginCapabilities,
   PluginCommandDef,
   PluginInfo,
   PluginAgentRoot,
@@ -55,9 +40,8 @@ import type {
   ReloadSummary,
 } from './types';
 
-const KIMI_CODE_BASE_URL_ENV = 'KIMI_CODE_BASE_URL';
-const KIMI_CODE_OAUTH_HOST_ENV = 'KIMI_CODE_OAUTH_HOST';
-const KIMI_OAUTH_HOST_ENV = 'KIMI_OAUTH_HOST';
+const CODERAI_BASE_URL_ENV = 'CODERAI_BASE_URL';
+const CODERAI_OAUTH_HOST_ENV = 'CODERAI_OAUTH_HOST';
 const NO_ABORT = new AbortController().signal;
 
 interface PluginReloadNotification {
@@ -70,11 +54,6 @@ interface PluginMutationOutcome<T> {
   readonly notification: PluginReloadNotification;
 }
 
-export interface ResolvedMarketplacePluginInstallOptions {
-  readonly resolved: MarketplacePluginInstall;
-  readonly requiredSkill?: string;
-}
-
 export class PluginService extends Service implements IPluginService {
   declare readonly _serviceBrand: undefined;
 
@@ -82,12 +61,7 @@ export class PluginService extends Service implements IPluginService {
   private readonly envBaseUrl: string | undefined;
   private readonly envOAuthHost: string | undefined;
   private readonly manager: PluginManager;
-  private readonly marketplace: PluginMarketplaceService;
-  private readonly availability: PluginAvailabilityStore;
-  private readonly client: PluginClient;
-  private readonly platform: NodeJS.Platform;
   private initialLoadPromise: Promise<void> | undefined;
-  private appliedAvailabilityGeneration = 0;
   private snapshotLoaded = false;
   private loadError: Error | undefined;
   private mutationQueue: Promise<void> = Promise.resolve();
@@ -102,27 +76,19 @@ export class PluginService extends Service implements IPluginService {
     @IBootstrapService bootstrap: IBootstrapService,
     @ISkillDiscovery discovery: ISkillDiscovery,
     @IProviderService private readonly providers: IProviderService,
-    @IRegionService regions: IRegionService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IMcpOAuthService private readonly oauth: McpOAuthService,
     @ILogService private readonly log: ILogService,
   ) {
     super();
     this.homeDir = bootstrap.homeDir;
-    this.envBaseUrl = bootstrap.getEnv(KIMI_CODE_BASE_URL_ENV);
+    this.envBaseUrl = bootstrap.getEnv(CODERAI_BASE_URL_ENV);
     this.envOAuthHost =
-      bootstrap.getEnv(KIMI_CODE_OAUTH_HOST_ENV) ?? bootstrap.getEnv(KIMI_OAUTH_HOST_ENV);
-    this.availability = new PluginAvailabilityStore(this.homeDir);
-    this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
-    this.platform = bootstrap.platform;
+      bootstrap.getEnv(CODERAI_OAUTH_HOST_ENV) ?? bootstrap.getEnv(CODERAI_OAUTH_HOST_ENV);
     this.manager = new PluginManager({
-      kimiHomeDir: this.homeDir,
-      client: this.client,
-      platform: this.platform,
-      availability: this.availability,
+      coderaiHomeDir: this.homeDir,
       discoverSkills: (roots) => discovery.discover(roots),
     });
-    this.marketplace = new PluginMarketplaceService(bootstrap, providers, regions, this.availability);
   }
 
   listPlugins(): Promise<readonly PluginSummary[]> {
@@ -151,52 +117,11 @@ export class PluginService extends Service implements IPluginService {
     }
   }
 
-  installPlugin(
-    input: InstallPluginInput,
-    resolvedInstall?: ResolvedMarketplacePluginInstallOptions,
-  ): Promise<PluginSummary> {
+  installPlugin(input: InstallPluginInput): Promise<PluginSummary> {
     return this.runNotifiedMutation(async () => {
-      const { record, summary } =
-        'source' in input
-          ? await this.manager.installAndReload(input.source, { origin: 'custom' })
-          : await (async () => {
-              const resolved =
-                resolvedInstall?.resolved ??
-                (await this.marketplace.resolveInstall(
-                  input.marketplaceId,
-                  input.expectedVersion,
-                  input.expectedSha256,
-                  input.marketplaceSource,
-                ));
-              await this.availability.refresh();
-              const installation = {
-                id: resolved.expectedPluginId,
-                origin: 'marketplace' as const,
-                catalogId: resolved.catalogId,
-                marketplaceSource: resolved.marketplaceSource === undefined
-                  ? undefined
-                  : pluginAvailabilitySourceKey(resolved.marketplaceSource),
-              };
-              if (!this.availability.supports(installation, this.client, this.platform)) {
-                throw new Error2(
-                  ErrorCodes.VALIDATION_FAILED,
-                  `Marketplace plugin "${resolved.catalogId}" does not support ${this.client} on ${this.platform}`,
-                  { details: { marketplaceId: resolved.catalogId, client: this.client, platform: this.platform } },
-                );
-              }
-              return this.manager.installAndReload(resolved.source, {
-                expectedSha256: resolved.sha256sum,
-                expectedPluginId: resolved.expectedPluginId,
-                origin: resolved.origin,
-                catalogId: resolved.catalogId,
-                marketplaceSource: resolved.marketplaceSource === undefined
-                  ? undefined
-                  : pluginAvailabilitySourceKey(resolved.marketplaceSource),
-                migrateFrom: input.migrateFrom,
-                requiredSkill: resolvedInstall?.requiredSkill,
-                fetchImpl: resolved.fetchImpl,
-              });
-            })();
+      const { record, summary } = await this.manager.installAndReload(input.source, {
+        origin: 'custom',
+      });
       const info = this.manager.info(record.id);
       if (info === undefined)
         throw new BugIndicatingError(`Plugin "${record.id}" missing right after install`);
@@ -271,7 +196,7 @@ export class PluginService extends Service implements IPluginService {
           throw new Error2(
             PluginErrors.codes.PLUGIN_LOAD_FAILED,
             `Failed to reload plugins: ${this.loadError.message}`,
-            { cause: this.loadError, details: { kimiHomeDir: this.homeDir } },
+            { cause: this.loadError, details: { coderaiHomeDir: this.homeDir } },
           );
         }
       }),
@@ -281,23 +206,6 @@ export class PluginService extends Service implements IPluginService {
       () => undefined,
     );
     return reload;
-  }
-
-  reconcileAvailability(marketplace: PluginMarketplace): Promise<void> {
-    return this.runNotifiedMutation(async () => {
-      await this.availability.update(marketplace);
-      if (this.availability.generation === this.appliedAvailabilityGeneration) {
-        return {
-          result: undefined,
-          notification: {
-            summary: { added: [], removed: [], errors: [] },
-            delivery: Promise.resolve(),
-          },
-        };
-      }
-      const notification = await this.reloadAndNotify();
-      return { result: undefined, notification };
-    });
   }
 
   private async reloadAndNotify(options?: {
@@ -310,7 +218,6 @@ export class PluginService extends Service implements IPluginService {
     summary: ReloadSummary,
     options?: { readonly mutation: PluginMutation },
   ): PluginReloadNotification {
-    this.appliedAvailabilityGeneration = this.availability.generation;
     this.snapshotLoaded = true;
     this.loadError = undefined;
     const delivery = this.onDidReloadEmitter.fireAsyncConcurrent(summary, NO_ABORT);
@@ -340,29 +247,6 @@ export class PluginService extends Service implements IPluginService {
         );
       }
       return info;
-    });
-  }
-
-  previewPlugin(input: PreviewPluginInput): Promise<PluginCapabilities> {
-    return this.runManagementRead(async () => {
-      const resolved = await this.marketplace.resolveInstall(
-        input.marketplaceId,
-        input.expectedVersion,
-        input.expectedSha256,
-      );
-      if (resolved.sha256sum === undefined) {
-        throw new Error2(
-          ErrorCodes.VALIDATION_FAILED,
-          `Marketplace plugin "${input.marketplaceId}" preview requires a SHA-256 digest`,
-          { details: { marketplaceId: input.marketplaceId } },
-        );
-      }
-      return this.manager.inspect(resolved.source, {
-        expectedSha256: resolved.sha256sum,
-        expectedPluginId: resolved.expectedPluginId,
-        locale: input.locale,
-        fetchImpl: resolved.fetchImpl,
-      });
     });
   }
 
@@ -396,11 +280,7 @@ export class PluginService extends Service implements IPluginService {
       for (const entry of this.manager.mcpServerEntries()) {
         if (this.mcpSuspensions.has(entry.pluginId)) delete pluginServers[entry.name];
       }
-      if (!Object.values(pluginServers).some((server) => server.transport === 'stdio')) {
-        return pluginServers;
-      }
-      const managedEnv = await this.managedKimiCodeEnvForPlugins();
-      return withManagedKimiPluginEnv(pluginServers, managedEnv);
+      return pluginServers;
     });
   }
 
@@ -411,11 +291,7 @@ export class PluginService extends Service implements IPluginService {
           ? { ...entry, config: { ...entry.config, enabled: false } }
           : entry,
       );
-      if (!entries.some((entry) => entry.config.transport === 'stdio')) {
-        return entries;
-      }
-      const managedEnv = await this.managedKimiCodeEnvForPlugins();
-      return withManagedKimiPluginEnvOnEntries(entries, managedEnv);
+      return entries;
     });
   }
 
@@ -493,63 +369,10 @@ export class PluginService extends Service implements IPluginService {
       PluginErrors.codes.PLUGIN_LOAD_FAILED,
       `Plugin state failed to load: ${this.loadError.message}. ` +
         `Fix the file at ${this.homeDir}/plugins/installed.json and run /plugins reload.`,
-      { cause: this.loadError, details: { kimiHomeDir: this.homeDir } },
+      { cause: this.loadError, details: { coderaiHomeDir: this.homeDir } },
     );
   }
 
-  private async managedKimiCodeEnvForPlugins(): Promise<Record<string, string>> {
-    await this.providers.ready;
-    const provider = this.providers.get(KIMI_CODE_PROVIDER_NAME);
-    const envBaseUrl = this.envBaseUrl;
-    const envOAuthHost = this.envOAuthHost;
-    const hasEnvOverride = envBaseUrl !== undefined || envOAuthHost !== undefined;
-    const baseUrl = envBaseUrl !== undefined ? envBaseUrl.replace(/\/+$/, '') : provider?.baseUrl;
-    const oauthHost = hasEnvOverride ? envOAuthHost : provider?.oauth?.oauthHost;
-    const env: Record<string, string> = {};
-    if (baseUrl !== undefined) env[KIMI_CODE_BASE_URL_ENV] = baseUrl;
-    if (oauthHost !== undefined) env[KIMI_CODE_OAUTH_HOST_ENV] = oauthHost;
-    return env;
-  }
-}
-
-export function installResolvedMarketplacePlugin(
-  plugins: IPluginService,
-  input: Extract<InstallPluginInput, { readonly marketplaceId: string }>,
-  resolved: MarketplacePluginInstall,
-  requiredSkill?: string,
-): Promise<PluginSummary> {
-  const service = plugins as {
-    installPlugin(
-      input: InstallPluginInput,
-      options?: ResolvedMarketplacePluginInstallOptions,
-    ): Promise<PluginSummary>;
-  };
-  return service.installPlugin(input, { resolved, requiredSkill });
-}
-
-function withManagedKimiPluginEnv(
-  pluginServers: Record<string, McpServerConfig>,
-  managedEnv: Record<string, string>,
-): Record<string, McpServerConfig> {
-  if (Object.keys(managedEnv).length === 0) return pluginServers;
-  const out: Record<string, McpServerConfig> = {};
-  for (const [name, server] of Object.entries(pluginServers)) {
-    out[name] =
-      server.transport === 'stdio' ? { ...server, env: { ...server.env, ...managedEnv } } : server;
-  }
-  return out;
-}
-
-function withManagedKimiPluginEnvOnEntries(
-  entries: readonly PluginMcpServerEntry[],
-  managedEnv: Record<string, string>,
-): readonly PluginMcpServerEntry[] {
-  if (Object.keys(managedEnv).length === 0) return entries;
-  return entries.map((entry) =>
-    entry.config.transport === 'stdio'
-      ? { ...entry, config: { ...entry.config, env: { ...entry.config.env, ...managedEnv } } }
-      : entry,
-  );
 }
 
 registerScopedService(

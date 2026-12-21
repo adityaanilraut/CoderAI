@@ -1,7 +1,6 @@
 
 import { IEnvironmentService } from '#/app/environment/environment';
 import { DisposableStore } from '#/_base/di/lifecycle';
-import { IEnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclaration';
 import { normalizeRemoteCwd } from '#/environment/environmentDefaults';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -76,7 +75,6 @@ export class SessionManager implements ISessionManager {
   constructor(
     @IProjectInstanceManager private readonly projects: IProjectInstanceManager,
     @ISessionIndex private readonly index: ISessionIndex,
-    @IEnvironmentDeclarationService private readonly environmentDeclarations: IEnvironmentDeclarationService,
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
@@ -114,11 +112,8 @@ export class SessionManager implements ISessionManager {
 
   private async openCreation(options: CreateManagedSessionOptions) {
     await this.environments.ready;
-    const declarations = options.environmentId === LOCAL_ENVIRONMENT_ID
-      ? undefined
-      : await this.environmentDeclarations.declarations();
-    const environmentId = options.environmentId ?? declarations?.defaultId;
-    const remote = environmentId !== undefined && environmentId !== LOCAL_ENVIRONMENT_ID;
+    const environmentId = options.environmentId ?? LOCAL_ENVIRONMENT_ID;
+    const remote = environmentId !== LOCAL_ENVIRONMENT_ID;
     if (options.workDir !== undefined && !remote) await this.assertUsableWorkDir(options.workDir);
     const lease = await this.projects.acquire(
       options.workspaceId === undefined ? { cwd: options.workDir } : { workspaceId: options.workspaceId },
@@ -133,28 +128,23 @@ export class SessionManager implements ISessionManager {
           lease,
         };
       }
-      const registrationError = this.environmentDeclarations.registrationError(environmentId);
-      if (registrationError !== undefined) throw registrationError;
-      const declared = declarations?.entries.find((entry) => entry.id === environmentId);
-      if (declared === undefined && this.environments.current(environmentId) === undefined) {
+      if (this.environments.current(environmentId) === undefined) {
         throw new Error2(
           ErrorCodes.CONFIG_INVALID,
-          `environment "${environmentId}" is not declared in [environments]`,
+          `environment "${environmentId}" is not available`,
         );
       }
-      const cwd = options.environmentCwd ?? declared?.entry.defaultCwd;
+      const cwd = options.environmentCwd;
       if (cwd === undefined) {
         throw new Error2(
           ErrorCodes.CONFIG_INVALID,
-          declared === undefined
-            ? `environment "${environmentId}" requires a cwd`
-            : `environment "${environmentId}" does not set defaultCwd in [environments]`,
+          `environment "${environmentId}" requires a cwd`,
         );
       }
       return {
         workspaceId: lease.instance.id,
         environmentId,
-        environmentCwd: declared === undefined ? cwd : normalizeRemoteCwd(cwd),
+        environmentCwd: cwd,
         environmentRequested: true,
         lease,
       };

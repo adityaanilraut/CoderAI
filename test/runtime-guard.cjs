@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { syncBuiltinESMExports } = require('node:module');
 net.Server.prototype.listen = function () { throw new Error('Unexpected product listening socket'); };
-const forbidden = [path.join(os.homedir(), '.kimi'), path.join(os.homedir(), '.kimi-code'), '/Users/aditya/Downloads/kimi-code-main'];
+const forbidden = [path.join(os.homedir(), '.kimi'), path.join(os.homedir(), '.coderai')];
 if (process.env.CODERAI_FORBIDDEN_CHECKOUT) forbidden.push(process.env.CODERAI_FORBIDDEN_CHECKOUT);
 function check(value) {
   if (typeof value !== 'string' && !(value instanceof URL)) return;

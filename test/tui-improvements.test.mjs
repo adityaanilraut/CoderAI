@@ -14,7 +14,7 @@ const plain = component => component.map(stripTerminalSequences).join('\n');
 
 test('footer stays at two lines, keeps important modes, and hides empty counters', () => {
   const footer = new StatusFooter();
-  const status = { model: '__kimi_env_model__', permission: 'yolo', planMode: true, thinkingEffort: 'high', contextTokens: 131072, maxContextTokens: 262144 };
+  const status = { model: '__coderai_env_model__', permission: 'yolo', planMode: true, thinkingEffort: 'high', contextTokens: 131072, maxContextTokens: 262144 };
   footer.setState(status, 'project', 'Example Model');
   for (const width of [20, 38, 50, 80, 110]) {
     const lines = footer.render(width);
@@ -22,7 +22,7 @@ test('footer stays at two lines, keeps important modes, and hides empty counters
     assert.ok(lines.every(line => visibleWidth(line) <= width));
     assert.match(plain(lines), /\[PLAN\].*\[YOLO\]/);
     assert.match(plain(lines), /Context 50%/);
-    assert.doesNotMatch(plain(lines), /queued|attachments|__kimi_env_model__|131072/);
+    assert.doesNotMatch(plain(lines), /queued|attachments|__coderai_env_model__|131072/);
   }
   assert.match(plain(footer.render(80)), /Example Model.*project/);
   footer.setState({ ...status, permission: 'auto', planMode: false, maxContextTokens: 0 }, 'project', 'Example Model', 1);

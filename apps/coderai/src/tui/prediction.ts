@@ -3,7 +3,7 @@ import type { Session } from '@coderai/sdk';
 import { sanitizeTerminalText } from './sanitize.js';
 
 type PredictionSession = Pick<Session, 'predictNextPrompt' | 'cancelPromptPrediction'>;
-export type PredictionCancelReason = NonNullable<Parameters<Session['cancelPromptPrediction']>[1]>;
+type PredictionCancelReason = NonNullable<Parameters<Session['cancelPromptPrediction']>[1]>;
 
 export class PromptPrediction {
   private pending?: { session: PredictionSession; id: string; requesting: boolean; text?: string };

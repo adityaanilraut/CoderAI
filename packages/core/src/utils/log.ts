@@ -11,17 +11,4 @@ export interface LogImpl {
 
 const noop = (): void => {};
 
-const defaultImpl: LogImpl = { debug: noop, info: noop, warn: noop, error: noop };
-
-let impl: LogImpl = defaultImpl;
-
-export const log: LogImpl = {
-  debug: (...args) => impl.debug(...args),
-  info: (...args) => impl.info(...args),
-  warn: (...args) => impl.warn(...args),
-  error: (...args) => impl.error(...args),
-};
-
-export function setLog(next?: LogImpl): void {
-  impl = next ?? defaultImpl;
-}
+export const log: LogImpl = { debug: noop, info: noop, warn: noop, error: noop };

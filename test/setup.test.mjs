@@ -130,7 +130,7 @@ test('setup exposes Bedrock as a preset and a custom protocol, and supports Vert
   await runSetup(bedrock.runtime, bedrock.prompt, noDiscovery);
   assert.deepEqual(bedrock.config.providers.bedrock, { type: 'bedrock', env: { AWS_REGION: 'us-west-2', AWS_PROFILE: 'developer' } });
 
-  const custom = fixture(['1', '6', 'custom-aws', '7', '', '1', '', '', '2', '0']);
+  const custom = fixture(['1', '6', 'custom-aws', '6', '', '1', '', '', '2', '0']);
   await runSetup(custom.runtime, custom.prompt, noDiscovery);
   assert.equal(custom.config.providers['custom-aws'].type, 'bedrock');
   assert.equal(custom.config.providers['custom-aws'].apiKeyEnv, undefined);

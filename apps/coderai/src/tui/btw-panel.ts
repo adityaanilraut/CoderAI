@@ -5,7 +5,7 @@ import { markdownTheme } from './theme.js';
 import { sanitizeTerminalText, TerminalSanitizer } from './sanitize.js';
 import { formatHookResult, formatInterruption } from '../event-format.js';
 
-export class BtwPanel implements Component {
+class BtwPanel implements Component {
   running = false;
   private readonly turns: { prompt: string; answer: string; thinking: string; status: string; sanitizer: TerminalSanitizer }[] = [];
   private offset = 0;
@@ -25,7 +25,6 @@ export class BtwPanel implements Component {
   invalidate(): void {}
   private renderAnswer(turn: { answer: string; thinking: string; status: string }, width: number): string[] {
     const markdown = new Markdown(turn.answer || (turn.thinking ? `Thinking: ${turn.thinking}` : turn.status), 1, 0, markdownTheme);
-    markdown.setTransient(turn === this.turns.at(-1) && this.running);
     return markdown.render(width);
   }
   render(width: number): string[] {

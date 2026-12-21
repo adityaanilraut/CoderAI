@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import type { PromptSkillActivation, SkillSummary } from '@coderai/sdk';
 
-export type SkillCommand = { name: string; description?: string; skillName: string; activation: PromptSkillActivation };
+type SkillCommand = { name: string; description?: string; skillName: string; activation: PromptSkillActivation };
 
 export function skillSourceLabel(skill: SkillSummary): string {
   if (skill.pluginId) return `Plugin ${skill.pluginId}`;

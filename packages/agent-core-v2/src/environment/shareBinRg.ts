@@ -8,7 +8,7 @@ export function isRemoteEnvironment(environment: Environment | undefined): envir
 }
 
 export function getShareBinRgPath(): string {
-  const override = process.env['KIMI_CODE_HOME'];
+  const override = process.env['CODERAI_HOME'];
   if (override !== undefined && override !== '') return join(override, 'bin', rgBinaryName());
   return join(homedir(), '.coderai', 'bin', rgBinaryName());
 }

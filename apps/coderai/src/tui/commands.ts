@@ -8,7 +8,6 @@ import { showSettings } from './settings.js';
 import { saveTuiConfig } from './config.js';
 import { startSwarm } from './modes.js';
 import { parseTurn } from '../session-arguments.js';
-import { showImportSessions } from '../session-import/command.js';
 import { undoablePrompts } from './undo.js';
 import { identity } from '../identity.js';
 import type { Runtime } from '../runtime.js';
@@ -29,8 +28,6 @@ import { skillSourceLabel } from './skill-completion.js';
 export const help = `/help                         Show commands and keyboard shortcuts
 /new                          New saved conversation
 /sessions                     Browse and resume conversations
-/import-sessions              Import recent Claude Code and Codex sessions
-/import                       Alias for /import-sessions
 /resume [id|latest]           Resume a conversation
 /title [title]                Show or set the session title
 /status                       Show session and runtime status
@@ -59,7 +56,6 @@ export const help = `/help                         Show commands and keyboard sh
 /clear                        Clear conversation context
 /plan [on|off|show|clear]     Control plan mode or the current plan
 /swarm [on|off|status|task]   Toggle Swarm or run a one-shot task
-/tower [status|on|off|teardown|base] Control Tower mode
 /goal <objective|status|pause|resume|cancel|edit|next> Manage an autonomous goal
 /tasks                        Inspect foreground and background tasks
 /stop <task-id>                Stop a background task
@@ -80,7 +76,7 @@ export const help = `/help                         Show commands and keyboard sh
 /export-md <path>             Export the conversation as Markdown
 /export-debug [path]          Export a session diagnostic archive
 /theme [auto|dark|light|name] Choose terminal colors
-/copy                         Copy the last assistant message (OSC 52)
+/copy                         Copy the last assistant message
 /editor <command>             Set the external editor for Ctrl+G
 /attach [path|list|clear|remove NUMBER] Stage media for the next prompt
 /steer <text>                 Steer active work
@@ -122,7 +118,6 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
       } else throw new Error('Usage: /provider [refresh]');
       break;
     }
-    case '/import': case '/import-sessions': await showImportSessions(runtime, view); break;
     case '/new': await runtime.open(''); view.clearTranscript(); view.message(`New session ${runtime.session!.id}`); break;
     case '/sessions': case '/resume':
       { let selected = argument;
@@ -138,7 +133,7 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
       if (argument.trim()) { await runtime.harness.renameSession({ id: session.id, title: argument.trim() }); view.message(`Title: ${argument.trim()}`); }
       else { const saved = (await runtime.harness.listSessions({ sessionId: session.id }))[0]; view.message(`Title: ${saved?.title ?? '(untitled)'}`); }
       break;
-    case '/status': { const status = await session.getStatus(); view.message(`Session: ${session.id}\nWorkspace: ${session.workDir}\nModel: ${status.model ?? '(none)'}\nThinking effort: ${status.thinkingEffort}\nPermissions: ${status.permission}\nPlan mode: ${status.planMode ? 'on' : 'off'}\nSwarm: ${status.swarmMode ? 'on' : 'off'} · Tower: ${status.towerMode ? 'on' : 'off'}\nContext: ${status.contextTokens}/${status.maxContextTokens} tokens`); break; }
+    case '/status': { const status = await session.getStatus(); view.message(`Session: ${session.id}\nWorkspace: ${session.workDir}\nModel: ${status.model ?? '(none)'}\nThinking effort: ${status.thinkingEffort}\nPermissions: ${status.permission}\nPlan mode: ${status.planMode ? 'on' : 'off'}\nSwarm: ${status.swarmMode ? 'on' : 'off'}\nContext: ${status.contextTokens}/${status.maxContextTokens} tokens`); break; }
     case '/model':
       if (argument) { await runtime.validateModel(argument); await session.setModel(argument); view.message(`Model: ${argument}`); }
       else await chooseModel(runtime, view);
@@ -221,16 +216,6 @@ export async function command(runtime: Runtime, view: TerminalView, input: strin
       if (enabled) { if (!await startSwarm(runtime, view, input, 'manual')) break; }
       else await session.setSwarmMode(false, 'manual');
       view.message(`Swarm mode: ${enabled ? 'on' : 'off'}`); break;
-    }
-    case '/tower': {
-      if (!argument || argument === 'status') { view.message(await session.getTowerStatus()); break; }
-      if (argument === 'teardown') return false;
-      const [mode, ...base] = args;
-      if (mode === 'off' && base.length) throw new Error('Usage: /tower [status|on [base]|off|teardown|base]');
-      const enabled = mode !== 'off';
-      await session.setTowerMode(enabled, mode === 'on' ? base.join(' ') || undefined : enabled ? argument : undefined);
-      if (!!(await session.getStatus()).towerMode !== enabled) throw new Error('Tower mode could not be changed. Check /experiments, restart after enabling Tower, and check whether another session owns this workspace tower.');
-      view.message(`Tower mode: ${enabled ? 'on' : 'off'}`); break;
     }
     case '/clear': await session.clearContext(); view.clearTranscript(); view.message('Context cleared'); break;
     case '/tasks': {

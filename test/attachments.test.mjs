@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { open, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixture } from './fixture.mjs';
-import png from '@jimp/js-png';
 
 test('headless attachments validate type, size and model capability', { timeout: 30000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
@@ -26,21 +25,6 @@ test('headless attachments validate type, size and model capability', { timeout:
   f.env.CODERAI_MODEL_CAPABILITIES = 'thinking';
   const noImage = await f.run(['-p', 'Look', '--attach', 'pixel.png']);
   assert.equal(noImage.code, 1); assert.match(noImage.stderr, /does not support image input/);
-});
-
-test('large image is compressed while its original remains available in the session', { timeout: 30000 }, async t => {
-  const f = await fixture(); t.after(f.cleanup);
-  f.env.CODERAI_MODEL_CAPABILITIES = 'image_in';
-  const width = 2200;
-  const height = 1200;
-  const data = Buffer.alloc(width * height * 4, Buffer.from([255, 204, 51, 255]));
-  await writeFile(join(f.cwd, 'large.png'), png().encode({ width, height, data }));
-  const result = await f.run(['--trust', '-p', 'Inspect image', '--attach', 'large.png']);
-  assert.equal(result.code, 0, result.stderr);
-  const request = JSON.stringify(f.requests.at(-1));
-  assert.match(request, /Image compressed to fit model limits/);
-  assert.match(request, /media-originals/);
-  assert.match(request, /data:image\//);
 });
 
 test('image attachments over the shared media limit are rejected before provider dispatch', async t => {

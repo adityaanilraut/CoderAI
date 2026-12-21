@@ -1,15 +1,8 @@
-import {
-  apiKeyEnvMissingMessage,
-  KIMI_CODE_PROVIDER_NAME,
-  kimiCodeBaseUrl,
-  type BearerTokenProvider,
-} from '@coderai/oauth';
+import { apiKeyEnvMissingMessage } from '#/llm-adapter/registry/index';
 import { LifecycleScope } from '#/app/scopes';
 import { Error2 } from '#/_base/errors/errors';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { IOAuthService } from '#/app/auth/auth';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { CONFIG_INVALID_ERROR_CODE } from '#/llm-adapter/contract/errors';
 import { IModelService, type ModelRecord } from '#/llm-adapter/model/model';
@@ -19,10 +12,9 @@ import {
 } from '#/llm-adapter/model/model-auth';
 import type { ResolvedModelAuthMaterial } from '#/llm-adapter/model/model.types';
 import { IProviderService, type ProviderConfig } from '#/llm-adapter/provider/provider';
-import { isOAuthCatalogVendor } from '#/llm-adapter/provider/provider-definition';
 
 import { SERVICES_SECTION, type ServicesConfig } from '../configSection';
-import { MoonshotWebSearchProvider } from './providers/moonshot-web-search';
+import { HttpWebSearchProvider, type BearerTokenProvider } from './providers/http-web-search';
 import type { WebSearchProvider } from '#/agent/tools/web-search/web-search';
 import { IWebSearchProviderService } from './webSearch';
 
@@ -31,8 +23,6 @@ export class WebSearchProviderService implements IWebSearchProviderService {
 
   constructor(
     @IProviderService private readonly providers: IProviderService,
-    @IOAuthService private readonly oauth: IOAuthService,
-    @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IConfigService private readonly config: IConfigService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
     @IModelService private readonly models: IModelService,
@@ -40,27 +30,20 @@ export class WebSearchProviderService implements IWebSearchProviderService {
 
   getWebSearchProvider(modelAlias?: string): WebSearchProvider | undefined {
     const search = this.configuredSearch();
-    if (search !== undefined && search.oauth === undefined) {
+    if (search !== undefined) {
       return this.buildServicesSearchProvider(search);
     }
-    return (
-      this.fromModelProvider(modelAlias) ??
-      (search === undefined ? undefined : this.buildServicesSearchProvider(search)) ??
-      this.fromManagedOAuth()
-    );
+    return this.fromModelProvider(modelAlias);
   }
 
   hasWebSearchProvider(modelAlias?: string): boolean {
-    const search = this.configuredSearch();
-    if (search !== undefined && search.oauth === undefined) return true;
-    if (this.modelSearchProvider(modelAlias) !== undefined) return true;
-    return search !== undefined || this.managedTokenProvider() !== undefined;
+    return this.configuredSearch() !== undefined || this.modelSearchProvider(modelAlias) !== undefined;
   }
 
-  private configuredSearch(): (ServicesConfig['moonshotSearch'] & { baseUrl: string }) | undefined {
-    const search = this.config.get<ServicesConfig>(SERVICES_SECTION)?.moonshotSearch;
+  private configuredSearch(): (ServicesConfig['webSearch'] & { baseUrl: string }) | undefined {
+    const search = this.config.get<ServicesConfig>(SERVICES_SECTION)?.webSearch;
     if (nonEmptyString(search?.baseUrl) === undefined) return undefined;
-    return search as ServicesConfig['moonshotSearch'] & { baseUrl: string };
+    return search as ServicesConfig['webSearch'] & { baseUrl: string };
   }
 
   private modelSearchProvider(modelAlias?: string):
@@ -88,7 +71,7 @@ export class WebSearchProviderService implements IWebSearchProviderService {
     if (resolved === undefined) return undefined;
     const { modelId, model, providerName, provider, searchUrl } = resolved;
     const auth = resolveModelAuthMaterial({ modelId, model, provider, providerName });
-    return new MoonshotWebSearchProvider({
+    return new HttpWebSearchProvider({
       baseUrl: searchUrl,
       tokenProvider: this.providerTokenProvider(providerName, auth),
       apiKey: auth.apiKey,
@@ -116,53 +99,17 @@ export class WebSearchProviderService implements IWebSearchProviderService {
         },
       };
     }
-    if (auth.oauth !== undefined) {
-      return this.oauth.resolveTokenProvider(auth.oauthProviderKey ?? providerName, auth.oauth);
-    }
     return undefined;
   }
 
-  private managedTokenProvider():
-    | { provider: ProviderConfig; tokenProvider: BearerTokenProvider }
-    | undefined {
-    const provider = this.providers.get(KIMI_CODE_PROVIDER_NAME);
-    if (provider === undefined || !isOAuthCatalogVendor(provider.type) || provider.oauth === undefined) {
-      return undefined;
-    }
-    const tokenProvider = this.oauth.resolveTokenProvider(
-      KIMI_CODE_PROVIDER_NAME,
-      provider.oauth,
-    );
-    if (tokenProvider === undefined) return undefined;
-    return { provider, tokenProvider };
-  }
-
   private buildServicesSearchProvider(
-    search: ServicesConfig['moonshotSearch'] & { baseUrl: string },
+    search: ServicesConfig['webSearch'] & { baseUrl: string },
   ): WebSearchProvider {
-    const tokenProvider =
-      search.oauth === undefined
-        ? undefined
-        : this.oauth.resolveTokenProvider(KIMI_CODE_PROVIDER_NAME, search.oauth);
-    return new MoonshotWebSearchProvider({
+    return new HttpWebSearchProvider({
       baseUrl: search.baseUrl,
-      tokenProvider,
       apiKey: nonEmptyString(search.apiKey),
       defaultHeaders: { ...this.identity.current().requestHeaders },
       customHeaders: search.customHeaders,
-    });
-  }
-
-  private fromManagedOAuth(): WebSearchProvider | undefined {
-    const managed = this.managedTokenProvider();
-    if (managed === undefined) return undefined;
-    const { provider, tokenProvider } = managed;
-    const baseUrl = `${(provider.baseUrl ?? kimiCodeBaseUrl()).replace(/\/+$/, '')}/search`;
-    return new MoonshotWebSearchProvider({
-      baseUrl,
-      tokenProvider,
-      defaultHeaders: { ...this.bootstrap.args.requestHeaders },
-      customHeaders: provider.customHeaders,
     });
   }
 }

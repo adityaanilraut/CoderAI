@@ -15,7 +15,7 @@ export function formatInterruption(event: Of<'turn.step.interrupted'>): string |
   return event.reason === 'max_steps' ? 'reached per-turn step limit (max_steps)' : `step interrupted (${event.reason})`;
 }
 
-export function formatCron(event: Of<'cron.fired'>): string {
+function formatCron(event: Of<'cron.fired'>): string {
   const data = event.origin;
   const detail = [data.cron, data.jobId && `job ${data.jobId}`, data.recurring === false ? 'one-shot' : data.recurring === true ? 'recurring' : '',
     data.coalescedCount && data.coalescedCount > 1 ? `${data.coalescedCount} fires coalesced` : '',
@@ -49,7 +49,7 @@ export class McpAuthorizationOpener {
   clear(): void { this.seen.clear(); }
 }
 
-export function toolUpdateText(event: Pick<Of<'tool.updated'>, 'output' | 'fields'>): { text: string; replace: boolean } | undefined {
+function toolUpdateText(event: Pick<Of<'tool.updated'>, 'output' | 'fields'>): { text: string; replace: boolean } | undefined {
   if (event.output !== undefined) {
     return event.output.text.length > 0 ? { text: event.output.text, replace: false } : undefined;
   }

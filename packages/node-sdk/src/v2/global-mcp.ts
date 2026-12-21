@@ -17,7 +17,7 @@ import {
   type McpServerConfig,
 } from '@coderai/agent-core-v2/mcpCore/config-schema';
 
-import { ErrorCodes, KimiError } from '#/errors';
+import { ErrorCodes, CoderaiError } from '#/errors';
 import type { McpServerConfig as GlobalMcpServerConfig } from '#/mcp';
 
 /** Byte-identical port of v1's `mcpConfigWithoutName`. */
@@ -34,7 +34,7 @@ export function mcpConfigWithoutName(server: GlobalMcpServerConfig): McpServerCo
 export function parseInlineMcpServer(server: GlobalMcpServerConfig): GlobalMcpServerConfig {
   const parsed = McpServerConfigSchema.safeParse(server);
   if (!parsed.success) {
-    throw new KimiError(
+    throw new CoderaiError(
       ErrorCodes.CONFIG_INVALID,
       `Invalid MCP server "${server.name}": ${parsed.error.message}`,
     );
@@ -52,7 +52,7 @@ export function parseReconnectMcpServerConfig(
 ): McpServerConfig {
   const parsed = McpServerConfigSchema.safeParse(config);
   if (!parsed.success) {
-    throw new KimiError(
+    throw new CoderaiError(
       ErrorCodes.CONFIG_INVALID,
       `Invalid MCP server config for "${name}": ${parsed.error.message}`,
     );
@@ -63,7 +63,7 @@ export function parseReconnectMcpServerConfig(
 export function normalizeServerName(name: string): string {
   const normalized = name.trim();
   if (normalized.length > 0) return normalized;
-  throw new KimiError(ErrorCodes.REQUEST_INVALID, 'MCP server name cannot be empty');
+  throw new CoderaiError(ErrorCodes.REQUEST_INVALID, 'MCP server name cannot be empty');
 }
 
 /** Session overlays require an explicit binding; CoderAI's default environment is local. */
@@ -79,7 +79,7 @@ export function parseSessionMcpServers(
   for (const [name, config] of Object.entries(servers)) {
     const key = normalizeServerName(name);
     if (Object.hasOwn(result, key)) {
-      throw new KimiError(ErrorCodes.REQUEST_INVALID, `Duplicate MCP server name: ${key}`);
+      throw new CoderaiError(ErrorCodes.REQUEST_INVALID, `Duplicate MCP server name: ${key}`);
     }
     result[key] = mcpConfigWithoutName(parseInlineMcpServer({ name: key, ...config }));
   }

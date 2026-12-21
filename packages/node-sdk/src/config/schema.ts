@@ -1,10 +1,9 @@
 import { parsePattern } from '@coderai/agent-core-v2/agent/permissionRules/matchesRule';
 import { McpStdioMessageBytesSchema } from '@coderai/agent-core-v2/mcpCore/config-schema';
-import { EnvironmentsSectionSchema } from '@coderai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
 import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
 import { z } from 'zod';
 
-import { ErrorCodes, KimiError } from '#/errors';
+import { ErrorCodes, CoderaiError } from '#/errors';
 
 const HOOK_EVENT_TYPES = [
   'PreToolUse',
@@ -32,7 +31,6 @@ const HOOK_EVENT_TYPES = [
 export const ProviderTypeSchema = z.enum([
   'anthropic',
   'openai',
-  'kimi',
   'google-genai',
   'openai_responses',
   'chatgpt',
@@ -59,7 +57,6 @@ export const ProviderConfigSchema = z.object({
   apiKeyEnv: z.string().optional(),
   baseUrl: z.string().optional(),
   searchUrl: z.string().optional(),
-  feedbackUrl: z.string().optional(),
   defaultModel: z.string().optional(),
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
@@ -221,7 +218,7 @@ export const ExperimentalConfigSchema = z.record(z.string(), z.boolean());
 
 export type ExperimentalConfig = z.infer<typeof ExperimentalConfigSchema>;
 
-export const EnvironmentsConfigSchema = EnvironmentsSectionSchema;
+export const EnvironmentsConfigSchema = z.record(z.string(), z.unknown());
 
 export type EnvironmentsConfig = z.infer<typeof EnvironmentsConfigSchema>;
 
@@ -236,18 +233,18 @@ export const HookDefSchema = z
 
 export type HookDefConfig = z.infer<typeof HookDefSchema>;
 
-export const MoonshotServiceConfigSchema = z.object({
+export const RemoteServiceConfigSchema = z.object({
   baseUrl: z.string().optional(),
   apiKey: z.string().optional(),
   oauth: OAuthRefSchema.optional(),
   customHeaders: StringRecordSchema.optional(),
 });
 
-export type MoonshotServiceConfig = z.infer<typeof MoonshotServiceConfigSchema>;
+export type RemoteServiceConfig = z.infer<typeof RemoteServiceConfigSchema>;
 
 export const ServicesConfigSchema = z.object({
-  moonshotSearch: MoonshotServiceConfigSchema.optional(),
-  moonshotFetch: MoonshotServiceConfigSchema.optional(),
+  webSearch: RemoteServiceConfigSchema.optional(),
+  webFetch: RemoteServiceConfigSchema.optional(),
 });
 
 export type ServicesConfig = z.infer<typeof ServicesConfigSchema>;
@@ -325,7 +322,7 @@ const V2ConfigDomains = {
   task: z.record(z.string(), z.unknown()).optional(),
 };
 
-export const KimiConfigSchema = z.object({
+export const CoderaiConfigSchema = z.object({
   ...V2ConfigDomains,
   providers: z.record(z.string(), ProviderConfigSchema).default({}),
   defaultProvider: z.string().optional(),
@@ -357,7 +354,7 @@ export const KimiConfigSchema = z.object({
   raw: z.record(z.string(), z.unknown()).optional(),
 });
 
-export type KimiConfig = z.infer<typeof KimiConfigSchema>;
+export type CoderaiConfig = z.infer<typeof CoderaiConfigSchema>;
 
 const ProviderConfigPatchSchema = ProviderConfigSchema.partial();
 const ModelAliasPatchSchema = ConfiguredModelAliasSchema.partial();
@@ -371,13 +368,13 @@ const McpConfigPatchSchema = McpConfigSchema.partial();
 const ImageConfigPatchSchema = ImageConfigSchema.partial();
 const ModelCatalogConfigPatchSchema = ModelCatalogConfigSchema.partial();
 const ExperimentalConfigPatchSchema = ExperimentalConfigSchema;
-const MoonshotServiceConfigPatchSchema = MoonshotServiceConfigSchema.partial();
+const RemoteServiceConfigPatchSchema = RemoteServiceConfigSchema.partial();
 const ServicesConfigPatchSchema = z.object({
-  moonshotSearch: MoonshotServiceConfigPatchSchema.optional(),
-  moonshotFetch: MoonshotServiceConfigPatchSchema.optional(),
+  webSearch: RemoteServiceConfigPatchSchema.optional(),
+  webFetch: RemoteServiceConfigPatchSchema.optional(),
 });
 
-export const KimiConfigPatchSchema = z
+export const CoderaiConfigPatchSchema = z
   .object({
     ...V2ConfigDomains,
     providers: z.record(z.string(), ProviderConfigPatchSchema).optional(),
@@ -410,19 +407,19 @@ export const KimiConfigPatchSchema = z
   })
   .strict();
 
-export type KimiConfigPatch = z.infer<typeof KimiConfigPatchSchema>;
+export type CoderaiConfigPatch = z.infer<typeof CoderaiConfigPatchSchema>;
 
-export function getDefaultConfig(): KimiConfig {
+export function getDefaultConfig(): CoderaiConfig {
   return {
     providers: {},
   };
 }
 
-export function validateConfig(config: unknown): KimiConfig {
+export function validateConfig(config: unknown): CoderaiConfig {
   try {
-    return KimiConfigSchema.parse(config);
+    return CoderaiConfigSchema.parse(config);
   } catch (error) {
-    throw new KimiError(ErrorCodes.CONFIG_INVALID, `Invalid configuration: ${formatConfigValidationError(error)}`, {
+    throw new CoderaiError(ErrorCodes.CONFIG_INVALID, `Invalid configuration: ${formatConfigValidationError(error)}`, {
       cause: error,
     });
   }

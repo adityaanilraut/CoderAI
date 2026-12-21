@@ -75,7 +75,7 @@ async function save(path: string, data: Registration) {
 export async function withRegistration<T>(
   run: (data: Registration | undefined, persist: (data: Registration) => Promise<void>) => Promise<T>,
 ) {
-  const dir = join(process.env['KIMI_CODE_HOME'] ?? join(homedir(), '.coderai'), 'credentials', 'chatgpt');
+  const dir = join(process.env['CODERAI_HOME'] ?? join(homedir(), '.coderai'), 'credentials', 'chatgpt');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, 'connection');
   const release = await lockfile.lock(path, {

@@ -1,11 +1,11 @@
 /**
  * v2 config shape mapping — pure functions that project the agent-core-v2
  * engine's per-domain config view (`IConfigService.getAll()` /
- * `inspect().userValue` / `diagnostics()`) onto the v1 `KimiConfig` /
+ * `inspect().userValue` / `diagnostics()`) onto the v1 `CoderaiConfig` /
  * `ConfigDiagnostics` shapes the SDK contract returns.
  *
  * Why a mapping layer exists: v1 loads config.toml as ONE zod-validated
- * document (`KimiConfigSchema`), while v2 registers one config section per
+ * document (`CoderaiConfigSchema`), while v2 registers one config section per
  * owning domain and resolves each independently. The v1 top-level field
  * names line up 1:1 with the v2 camelCase domain names (both derive from
  * the same snake_case TOML keys), so the read mapping is a field pick, not
@@ -13,14 +13,14 @@
  * passthrough document, v2's materialized section defaults) are pinned in
  * the parity test's `KNOWN_DIFFS`, not papered over here.
  */
-import type { ConfigDiagnostics, KimiConfig } from '#/types';
+import type { ConfigDiagnostics, CoderaiConfig } from '#/types';
 
 /**
- * Every top-level `KimiConfig` field except `raw` (a v1 write-path
+ * Every top-level `CoderaiConfig` field except `raw` (a v1 write-path
  * implementation detail with no v2 counterpart). Each entry is both the v1
  * field name and the v2 config domain name.
  */
-const KIMI_CONFIG_DOMAINS = [
+const CODERAI_CONFIG_DOMAINS = [
   'providers',
   'defaultProvider',
   'defaultModel',
@@ -66,15 +66,15 @@ const KIMI_CONFIG_DOMAINS = [
  * plus registered section defaults). Include the engine's V2 domains so
  * reading a configuration and writing it back preserves those settings.
  */
-export function resolvedConfigToKimiConfig(resolved: Record<string, unknown>): KimiConfig {
+export function resolvedConfigToCoderaiConfig(resolved: Record<string, unknown>): CoderaiConfig {
   const config: Record<string, unknown> = {};
-  for (const domain of KIMI_CONFIG_DOMAINS) {
+  for (const domain of CODERAI_CONFIG_DOMAINS) {
     const value = resolved[domain];
     if (value !== undefined) {
       config[domain] = value;
     }
   }
-  return config as KimiConfig;
+  return config as CoderaiConfig;
 }
 
 /** Structural minimum of the v2 engine's `ConfigDiagnostic`. */
@@ -96,7 +96,7 @@ export function diagnosticsToConfigDiagnostics(
   return { warnings: diagnostics.map((diagnostic) => diagnostic.message) };
 }
 
-/** The writes needed to reproduce v1 `removeKimiProvider` semantics. */
+/** The writes needed to remove a provider and its aliases. */
 export interface ProviderRemovalPlan {
   readonly providers: Record<string, unknown>;
   readonly models: Record<string, unknown>;

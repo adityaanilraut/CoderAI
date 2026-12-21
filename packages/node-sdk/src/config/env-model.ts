@@ -1,23 +1,22 @@
 import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
-import { ErrorCodes, KimiError } from '#/errors';
+import { ErrorCodes, CoderaiError } from '#/errors';
 
 import { parseBooleanEnv } from './resolve';
 import {
   validateConfig,
-  type KimiConfig,
+  type CoderaiConfig,
   type ModelAlias,
   type ProviderConfig,
   type ProviderType,
   type ThinkingConfig,
 } from './schema';
 
-export const ENV_MODEL_PROVIDER_KEY = '__kimi_env__';
-export const ENV_MODEL_ALIAS_KEY = '__kimi_env_model__';
+export const ENV_MODEL_PROVIDER_KEY = '__coderai_env__';
+export const ENV_MODEL_ALIAS_KEY = '__coderai_env_model__';
 
-const ALLOWED_TYPES: readonly ProviderType[] = ['kimi', 'anthropic', 'openai'];
+const ALLOWED_TYPES: readonly ProviderType[] = ['anthropic', 'openai', 'openai_responses', 'google-genai'];
 
 const DEFAULT_BASE_URL: Partial<Record<ProviderType, string>> = {
-  kimi: 'https://api.moonshot.ai/v1',
   openai: 'https://api.openai.com/v1',
 };
 
@@ -31,7 +30,7 @@ function trimmed(value: string | undefined): string | undefined {
 }
 
 function fail(message: string): never {
-  throw new KimiError(ErrorCodes.CONFIG_INVALID, message);
+  throw new CoderaiError(ErrorCodes.CONFIG_INVALID, message);
 }
 
 function parsePositiveInt(raw: string, varName: string): number {
@@ -42,11 +41,11 @@ function parsePositiveInt(raw: string, varName: string): number {
 }
 
 function parseProviderType(raw: string | undefined): ProviderType {
-  if (raw === undefined) return 'kimi';
+  if (raw === undefined) return 'openai';
   const normalized = raw.toLowerCase() as ProviderType;
   if (!ALLOWED_TYPES.includes(normalized)) {
     fail(
-      `KIMI_MODEL_PROVIDER_TYPE must be one of ${ALLOWED_TYPES.join(', ')}, got "${raw}".`,
+      `CODERAI_MODEL_PROVIDER_TYPE must be one of ${ALLOWED_TYPES.join(', ')}, got "${raw}".`,
     );
   }
   return normalized;
@@ -71,23 +70,23 @@ function parseBooleanVar(raw: string | undefined, varName: string): boolean | un
   return parsed;
 }
 
-export function applyEnvModelConfig(config: KimiConfig, env: Env = process.env): KimiConfig {
-  const model = trimmed(env['KIMI_MODEL_NAME']);
+export function applyEnvModelConfig(config: CoderaiConfig, env: Env = process.env): CoderaiConfig {
+  const model = trimmed(env['CODERAI_MODEL_NAME']);
   if (model === undefined) return config;
 
-  const apiKey = trimmed(env['KIMI_MODEL_API_KEY']);
+  const apiKey = trimmed(env['CODERAI_MODEL_API_KEY']);
   if (apiKey === undefined) {
-    fail('KIMI_MODEL_NAME is set but KIMI_MODEL_API_KEY is missing.');
+    fail('CODERAI_MODEL_NAME is set but CODERAI_MODEL_API_KEY is missing.');
   }
 
-  const maxContextRaw = trimmed(env['KIMI_MODEL_MAX_CONTEXT_SIZE']);
+  const maxContextRaw = trimmed(env['CODERAI_MODEL_MAX_CONTEXT_SIZE']);
   const maxContextSize =
     maxContextRaw === undefined
       ? DEFAULT_MODEL_CONTEXT_SIZE
-      : parsePositiveInt(maxContextRaw, 'KIMI_MODEL_MAX_CONTEXT_SIZE');
+      : parsePositiveInt(maxContextRaw, 'CODERAI_MODEL_MAX_CONTEXT_SIZE');
 
-  const type = parseProviderType(trimmed(env['KIMI_MODEL_PROVIDER_TYPE']));
-  const baseUrl = trimmed(env['KIMI_MODEL_BASE_URL']) ?? DEFAULT_BASE_URL[type];
+  const type = parseProviderType(trimmed(env['CODERAI_MODEL_PROVIDER_TYPE']));
+  const baseUrl = trimmed(env['CODERAI_MODEL_BASE_URL']) ?? DEFAULT_BASE_URL[type];
 
   const provider: ProviderConfig = {
     type,
@@ -95,17 +94,17 @@ export function applyEnvModelConfig(config: KimiConfig, env: Env = process.env):
     ...(baseUrl !== undefined ? { baseUrl } : {}),
   };
 
-  const maxOutputRaw = trimmed(env['KIMI_MODEL_MAX_OUTPUT_SIZE']);
+  const maxOutputRaw = trimmed(env['CODERAI_MODEL_MAX_OUTPUT_SIZE']);
   const maxOutputSize =
     maxOutputRaw !== undefined
-      ? parsePositiveInt(maxOutputRaw, 'KIMI_MODEL_MAX_OUTPUT_SIZE')
+      ? parsePositiveInt(maxOutputRaw, 'CODERAI_MODEL_MAX_OUTPUT_SIZE')
       : undefined;
-  const capabilities = parseCapabilities(env['KIMI_MODEL_CAPABILITIES']) ?? DEFAULT_CAPABILITIES;
-  const displayName = trimmed(env['KIMI_MODEL_DISPLAY_NAME']);
-  const reasoningKey = trimmed(env['KIMI_MODEL_REASONING_KEY']);
+  const capabilities = parseCapabilities(env['CODERAI_MODEL_CAPABILITIES']) ?? DEFAULT_CAPABILITIES;
+  const displayName = trimmed(env['CODERAI_MODEL_DISPLAY_NAME']);
+  const reasoningKey = trimmed(env['CODERAI_MODEL_REASONING_KEY']);
   const adaptiveThinking = parseBooleanVar(
-    env['KIMI_MODEL_ADAPTIVE_THINKING'],
-    'KIMI_MODEL_ADAPTIVE_THINKING',
+    env['CODERAI_MODEL_ADAPTIVE_THINKING'],
+    'CODERAI_MODEL_ADAPTIVE_THINKING',
   );
 
   const alias: ModelAlias = {
@@ -119,11 +118,11 @@ export function applyEnvModelConfig(config: KimiConfig, env: Env = process.env):
     ...(adaptiveThinking !== undefined ? { adaptiveThinking } : {}),
   };
 
-  const thinkingEffort = trimmed(env['KIMI_MODEL_THINKING_EFFORT']);
+  const thinkingEffort = trimmed(env['CODERAI_MODEL_THINKING_EFFORT']);
   const thinking: ThinkingConfig | undefined =
     thinkingEffort !== undefined ? { ...config.thinking, effort: thinkingEffort } : config.thinking;
 
-  const merged: KimiConfig = {
+  const merged: CoderaiConfig = {
     ...config,
     providers: { ...config.providers, [ENV_MODEL_PROVIDER_KEY]: provider },
     models: { ...config.models, [ENV_MODEL_ALIAS_KEY]: alias },
@@ -134,7 +133,7 @@ export function applyEnvModelConfig(config: KimiConfig, env: Env = process.env):
   return validateConfig(merged);
 }
 
-export function stripEnvModelConfig(config: KimiConfig): KimiConfig {
+export function stripEnvModelConfig(config: CoderaiConfig): CoderaiConfig {
   const hasProvider = ENV_MODEL_PROVIDER_KEY in config.providers;
   const hasModel = config.models !== undefined && ENV_MODEL_ALIAS_KEY in config.models;
   const defaultIsEnv = config.defaultModel === ENV_MODEL_ALIAS_KEY;
@@ -158,12 +157,12 @@ export function stripEnvModelConfig(config: KimiConfig): KimiConfig {
   };
 }
 
-function rawDefaultModel(config: KimiConfig): string | undefined {
+function rawDefaultModel(config: CoderaiConfig): string | undefined {
   const raw = config.raw?.['default_model'];
   return typeof raw === 'string' ? raw : undefined;
 }
 
-function rawThinking(config: KimiConfig): ThinkingConfig | undefined {
+function rawThinking(config: CoderaiConfig): ThinkingConfig | undefined {
   const raw = config.raw?.['thinking'];
   return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
     ? (raw as ThinkingConfig)

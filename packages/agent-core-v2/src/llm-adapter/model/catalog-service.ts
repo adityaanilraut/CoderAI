@@ -1,9 +1,10 @@
 import { DEFAULT_MODEL_CONTEXT_SIZE } from '@coderai/core/model-context';
-import { isRegistryCredential, parseKimiCodeCustomHeaders, readCustomRegistrySource } from '@coderai/oauth';
 import {
   apiKeyEnvMissingMessage,
   declaredProviderCredential,
-} from '@coderai/oauth/provider-credential';
+  isRegistryCredential,
+  readCustomRegistrySource,
+} from '#/llm-adapter/registry/index';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { LifecycleScope } from '#/app/scopes';
@@ -422,7 +423,7 @@ export function resolveOutboundHeaders(
     providerType !== undefined &&
     getProviderDefinition(providerType)?.hostHeaders === 'full';
   const hostLayer = forwardsAll ? host.headers : host.thirdPartyHeaders;
-  return { ...parseKimiCodeCustomHeaders(), ...hostLayer, ...customHeaders };
+  return { ...hostLayer, ...customHeaders };
 }
 
 function resolveModelCapabilities(

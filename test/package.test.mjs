@@ -19,8 +19,8 @@ test('Bun archive installs and runs the real engine without either source checko
   const files = listing.stdout.trim().split('\n').map(file => file.replace(/^package\//, ''));
   for (const name of [
     'LICENSE', 'NOTICE', 'dist/LICENSE', 'dist/NOTICE',
-    'dist/LICENSE.pi-tui', 'dist/LICENSE.jsquash-webp', 'dist/LICENSE.libwebp',
-    'dist/coderai.mjs', 'dist/coderai.mjs.map', 'dist/text-build-worker.mjs', 'dist/text-build-worker.mjs.map',
+    'dist/LICENSE.pi-tui',
+    'dist/coderai.mjs', 'dist/coderai.mjs.map',
   ]) assert.ok(files.includes(name), name);
   assert.ok(!files.includes('dist/metafile.json'));
   assert.ok(!files.some(name => name.startsWith('apps/') || name.includes('/src/')));
@@ -76,49 +76,9 @@ test('packaged dependency closure, embedded prompts and licenses', async () => {
   for (const tool of ['read', 'write', 'grep', 'glob', 'bash']) assert.ok(inputs.some(p => p.endsWith(`/os/${tool}/${tool}.md`)));
   assert.ok(inputs.some(p => p.endsWith('/edit/edit.md')));
   assert.ok(!inputs.some(p => /kap-server|acp-server|remote-control|apps\/vscode|dist-web|custom-theme\.md/.test(p)));
-  assert.ok(!inputs.some(p => p.includes('/Downloads/')));
-  for (const asset of ['coderai.mjs', 'text-build-worker.mjs', 'LICENSE', 'NOTICE', 'LICENSE.pi-tui', 'LICENSE.jsquash-webp', 'LICENSE.libwebp']) await access(join('dist', asset));
+  for (const asset of ['coderai.mjs', 'LICENSE', 'NOTICE', 'LICENSE.pi-tui']) await access(join('dist', asset));
   const result = await exec(resolve('dist/coderai.mjs'), ['--help'], { cwd: tmpdir() });
   assert.match(result.stdout, /Usage: coderai/);
-});
-
-test('packaged MiniDb worker builds a real text index', { timeout: 30000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'coderai-worker-'));
-  const entry = join(dir, 'test.mjs');
-  try {
-    const code = `
-      import { MiniDb } from ${JSON.stringify(resolve('packages/minidb/src/index.ts'))};
-      import { configureTextBuildWorkerRuntime } from ${JSON.stringify(resolve('packages/minidb/src/worker-runtime.ts'))};
-      configureTextBuildWorkerRuntime(${JSON.stringify(resolve('dist/text-build-worker.mjs'))});
-      const db = await MiniDb.open({ dir: ${JSON.stringify(join(dir, 'db'))}, durability: 'relaxed', valueCodec: 'json' });
-      try {
-        await db.mset(Array.from({ length: 5000 }, (_, i) => ['doc' + i, { text: 'fixture searchable document ' + i }]));
-        await db.createTextIndex('text', { fields: ['text'] });
-        const stats = db.stats;
-        console.log(JSON.stringify(typeof stats === 'function' ? stats.call(db) : stats));
-      } finally { await db.close(); }
-    `;
-    await build({ stdin: { contents: code, resolveDir: process.cwd(), sourcefile: 'worker-test.ts' }, bundle: true, platform: 'node', format: 'esm', target: 'node24', outfile: entry });
-    const result = await exec(testRuntime, [entry], { timeout: 25000 });
-    const stats = JSON.parse(result.stdout.trim());
-    assert.ok(stats.textWorkerBuilds > 0, result.stdout);
-    assert.equal(stats.textWorkerFallbacks, 0);
-  } finally { await rm(dir, { recursive: true, force: true }); }
-});
-
-test('CLI help runs without the worker, and commands that initialize the engine report a missing worker', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'coderai-missing-worker-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const { copyFile, symlink } = await import('node:fs/promises');
-  await copyFile(resolve('dist/coderai.mjs'), join(dir, 'coderai.mjs'));
-  await symlink(resolve('node_modules'), join(dir, 'node_modules'), 'junction');
-  const cli = join(dir, 'coderai.mjs');
-  const help = await exec(process.execPath, [cli, '--help']);
-  assert.match(help.stdout, /Usage: coderai/);
-  await assert.rejects(exec(process.execPath, [cli, 'doctor']), error => {
-    assert.match(error.stderr, /MiniDb text-build worker entry is not readable/);
-    return true;
-  });
 });
 
 test('standalone tests reject a missing requested executable', async () => {

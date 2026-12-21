@@ -74,7 +74,6 @@ export const ErrorCodes = {
 
   PLUGIN_NOT_FOUND: 'plugin.not_found',
   PLUGIN_LOAD_FAILED: 'plugin.load_failed',
-  PLUGIN_CATALOG_CHANGED: 'plugin.catalog_changed',
 
   REQUEST_INVALID: 'request.invalid',
   REQUEST_WORK_DIR_REQUIRED: 'request.work_dir_required',
@@ -88,16 +87,16 @@ export const ErrorCodes = {
   INTERNAL: 'internal',
 } as const;
 
-export type KimiErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
+export type CoderaiErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
-export interface KimiErrorInfo {
+export interface CoderaiErrorInfo {
   readonly title: string;
   readonly retryable: boolean;
   readonly public: boolean;
   readonly action?: string;
 }
 
-export const KIMI_ERROR_INFO = {
+export const CODERAI_ERROR_INFO = {
   'config.invalid': {
     title: 'Invalid configuration',
     retryable: false,
@@ -376,10 +375,10 @@ export const KIMI_ERROR_INFO = {
     action: 'Check disk space and permissions on the session directory.',
   },
   'wire.version_too_low': {
-    title: 'Kimi Code upgrade required',
+    title: 'CoderAI upgrade required',
     retryable: false,
     public: true,
-    action: 'Upgrade Kimi Code to the latest version to read this session.',
+    action: 'Upgrade CoderAI to the latest version to read this session.',
   },
   'compaction.failed': {
     title: 'Compaction failed',
@@ -441,13 +440,7 @@ export const KIMI_ERROR_INFO = {
     title: 'Plugin state failed to load',
     retryable: true,
     public: true,
-    action: 'Fix the installed.json file under $KIMI_CODE_HOME/plugins/ and run /plugins reload.',
-  },
-  'plugin.catalog_changed': {
-    title: 'Plugin marketplace entry changed',
-    retryable: true,
-    public: true,
-    action: 'Refresh the plugin marketplace and retry with the current version.',
+    action: 'Fix the installed.json file under $CODERAI_HOME/plugins/ and run /plugins reload.',
   },
 
   'request.invalid': {
@@ -479,7 +472,7 @@ export const KIMI_ERROR_INFO = {
     title: 'Git Bash not found',
     retryable: false,
     public: true,
-    action: 'Install Git for Windows from https://gitforwindows.org/ or set KIMI_SHELL_PATH to a bash.exe.',
+    action: 'Install Git for Windows from https://gitforwindows.org/ or set CODERAI_SHELL_PATH to a bash.exe.',
   },
 
   not_implemented: {
@@ -494,62 +487,62 @@ export const KIMI_ERROR_INFO = {
     public: true,
     action: 'Inspect logs or report the issue with diagnostics.',
   },
-} as const satisfies Record<KimiErrorCode, KimiErrorInfo>;
+} as const satisfies Record<CoderaiErrorCode, CoderaiErrorInfo>;
 
-export function isKimiErrorCode(code: unknown): code is KimiErrorCode {
-  return typeof code === 'string' && Object.hasOwn(KIMI_ERROR_INFO, code);
+export function isCoderaiErrorCode(code: unknown): code is CoderaiErrorCode {
+  return typeof code === 'string' && Object.hasOwn(CODERAI_ERROR_INFO, code);
 }
 
-export interface KimiErrorOptions {
+export interface CoderaiErrorOptions {
   readonly details?: Record<string, unknown>;
   readonly cause?: unknown;
   readonly retryable?: boolean;
 }
 
-export class KimiError extends Error {
-  readonly code: KimiErrorCode;
+export class CoderaiError extends Error {
+  readonly code: CoderaiErrorCode;
   readonly details?: Record<string, unknown>;
   override readonly cause?: unknown;
   readonly retryable: boolean;
 
-  constructor(code: KimiErrorCode, message: string, options: KimiErrorOptions = {}) {
+  constructor(code: CoderaiErrorCode, message: string, options: CoderaiErrorOptions = {}) {
     super(message);
-    this.name = 'KimiError';
+    this.name = 'CoderaiError';
     this.code = code;
     this.details = options.details;
     this.cause = options.cause;
-    this.retryable = options.retryable ?? KIMI_ERROR_INFO[code].retryable;
+    this.retryable = options.retryable ?? CODERAI_ERROR_INFO[code].retryable;
   }
 }
 
-export interface KimiErrorPayload {
-  readonly code: KimiErrorCode;
+export interface CoderaiErrorPayload {
+  readonly code: CoderaiErrorCode;
   readonly message: string;
   readonly name?: string;
   readonly details?: Record<string, unknown>;
   readonly retryable: boolean;
 }
 
-export function isKimiError(error: unknown): error is KimiError {
-  return error instanceof KimiError;
+export function isCoderaiError(error: unknown): error is CoderaiError {
+  return error instanceof CoderaiError;
 }
 
 export function makeErrorPayload(
-  code: KimiErrorCode,
+  code: CoderaiErrorCode,
   message: string,
   options?: { readonly details?: Record<string, unknown>; readonly name?: string },
-): KimiErrorPayload {
+): CoderaiErrorPayload {
   return {
     code,
     message,
     name: options?.name,
     details: options?.details,
-    retryable: KIMI_ERROR_INFO[code].retryable,
+    retryable: CODERAI_ERROR_INFO[code].retryable,
   };
 }
 
-export function toKimiErrorPayload(error: unknown): KimiErrorPayload {
-  if (isKimiError(error)) {
+export function toCoderaiErrorPayload(error: unknown): CoderaiErrorPayload {
+  if (isCoderaiError(error)) {
     return {
       code: error.code,
       message: error.message,
@@ -560,7 +553,7 @@ export function toKimiErrorPayload(error: unknown): KimiErrorPayload {
   }
 
   if (error instanceof APIStatusError) {
-    const code: KimiErrorCode =
+    const code: CoderaiErrorCode =
       error instanceof APIProviderQuotaExhaustedError
         ? ErrorCodes.PROVIDER_API_ERROR
         : error instanceof APIProviderRateLimitError || error.statusCode === 429
@@ -620,19 +613,19 @@ export function toKimiErrorPayload(error: unknown): KimiErrorPayload {
       code: ErrorCodes.INTERNAL,
       message: error.message,
       name: error.name,
-      retryable: KIMI_ERROR_INFO[ErrorCodes.INTERNAL].retryable,
+      retryable: CODERAI_ERROR_INFO[ErrorCodes.INTERNAL].retryable,
     };
   }
 
   return {
     code: ErrorCodes.INTERNAL,
     message: String(error),
-    retryable: KIMI_ERROR_INFO[ErrorCodes.INTERNAL].retryable,
+    retryable: CODERAI_ERROR_INFO[ErrorCodes.INTERNAL].retryable,
   };
 }
 
-export function fromKimiErrorPayload(payload: KimiErrorPayload): KimiError {
-  return new KimiError(payload.code, payload.message, {
+export function fromCoderaiErrorPayload(payload: CoderaiErrorPayload): CoderaiError {
+  return new CoderaiError(payload.code, payload.message, {
     details: payload.details,
     retryable: payload.retryable,
   });

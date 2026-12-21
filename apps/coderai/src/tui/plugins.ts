@@ -1,32 +1,6 @@
 import type { Runtime } from '../runtime.js';
 import type { TerminalView } from './view.js';
-import { capabilityText, resolvePluginSource, pluginAction, pluginApplyHint, pluginInfoText } from '../plugin-operations.js';
-import { ChoiceDialog } from './dialogs.js';
-
-async function installCapability(runtime: Runtime, view: TerminalView, id: string): Promise<void> {
-  const api = runtime.harness;
-  let status = await api.getCapability(id);
-  if (!status.supported) { await view.showDocument(status.displayName, capabilityText(status)); return; }
-  if (!status.install.running) status = await api.installCapability(id);
-  if (!status.install.running) { await view.showDocument(status.displayName, capabilityText(status)); return; }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let closed = false;
-  try {
-    await view.showDialog(finish => {
-      const panel = new ChoiceDialog(`${status.displayName}\n${capabilityText(status)}`, [{ value: 'close', label: 'Close', description: 'Installation continues in the background; reopen to inspect progress' }], () => view.tui.terminal.rows, finish, () => view.tui.requestRender());
-      const poll = async () => {
-        try {
-          status = await api.getCapability(id);
-          if (closed) return;
-          panel.setNotice(capabilityText(status)); view.tui.requestRender();
-          if (status.install.running) timer = setTimeout(() => void poll(), 700);
-        } catch (error) { if (!closed) { panel.setNotice(`Status unavailable: ${String(error)}\nClose and reopen to retry.`); view.tui.requestRender(); } }
-      };
-      timer = setTimeout(() => void poll(), 700);
-      return panel;
-    }, 'Capability installation · Esc closes the panel', { onDismiss: () => { closed = true; if (timer) clearTimeout(timer); } });
-  } finally { closed = true; if (timer) clearTimeout(timer); }
-}
+import { resolvePluginSource, pluginAction, pluginApplyHint, pluginInfoText } from '../plugin-operations.js';
 
 async function confirmInstall(view: TerminalView, source: string): Promise<boolean> {
   return await view.choose(`Install plugin?\n${source}\n\nPlugins can provide hooks and MCP programs that run on this device. Install sources you trust.`, [
@@ -38,11 +12,10 @@ export async function showPlugins(runtime: Runtime, view: TerminalView, argument
   const api = runtime.harness;
   if (argument.trim()) {
     const [action, ...args] = argument.trim().split(/\s+/);
-    if (action === 'capabilities' && args[0] === 'install' && args.length === 2) { await installCapability(runtime, view, args[1]!); return; }
     if (action === 'install' && args.length) args.splice(0, args.length, resolvePluginSource(args.join(' '), runtime.session?.workDir ?? runtime.options.cwd));
     if (action === 'install' && !await confirmInstall(view, args[0]!)) { view.message('Plugin installation cancelled.'); return; }
     const text = await pluginAction(api, action!, args);
-    if (['info', 'capabilities'].includes(action!)) await view.showDocument('Plugins', text);
+    if (action === 'info') await view.showDocument('Plugins', text);
     else view.message(`${text}${runtime.session ? `\n${pluginApplyHint}` : ''}`);
     return;
   }
@@ -53,7 +26,6 @@ export async function showPlugins(runtime: Runtime, view: TerminalView, argument
     const selected = await view.chooseSearchable('Plugins', [
       ...plugins.map(p => ({ value: `plugin:${p.id}`, label: `${p.displayName} · ${p.enabled ? 'enabled' : 'disabled'}${p.hasErrors ? ' · needs attention' : ''}`, description: `${p.id} · ${p.skillCount} skills · ${p.enabledMcpServerCount}/${p.mcpServerCount} MCP servers` })),
       { value: 'install', label: 'Install a plugin', description: plugins.length ? 'Local directory, ZIP URL or GitHub source' : 'No plugins installed. Install a local directory, ZIP URL or GitHub source.' },
-      { value: 'capabilities', label: 'Capabilities', description: 'Inspect runtime readiness and install built-in capabilities' },
       { value: 'reload', label: 'Reload plugins' },
     ], selectedPlugin);
     if (!selected) return;
@@ -63,17 +35,7 @@ export async function showPlugins(runtime: Runtime, view: TerminalView, argument
         const source = (await view.ask('Plugin source:', 'Enter local path, ZIP URL or GitHub source · Esc cancel')).trim();
         if (source && await confirmInstall(view, source)) view.message(await pluginAction(api, 'install', [resolvePluginSource(source, runtime.session?.workDir ?? runtime.options.cwd)]) + `\n${pluginApplyHint}`);
       } else if (selected === 'reload') view.message(await pluginAction(api, 'reload', []) + `\n${pluginApplyHint}`);
-      else if (selected === 'capabilities') {
-        const capabilities = await api.listCapabilities();
-        const id = await view.chooseSearchable('Capability readiness', capabilities.map(c => ({ value: c.id, label: `${c.displayName} · ${c.state}`, description: c.description })));
-        if (!id) continue;
-        const c = capabilities.find(c => c.id === id)!;
-        const action = await view.choose(`${c.displayName}\n${capabilityText(c)}`, [
-          { value: 'info', label: 'Inspect readiness' }, ...(c.supported ? [{ value: 'install', label: c.install.running ? 'Follow installation' : 'Install or repair capability' }] : []),
-        ]);
-        if (action === 'info') await view.showDocument(c.displayName, capabilityText(await api.getCapability(id)));
-        if (action === 'install') await installCapability(runtime, view, id);
-      } else {
+      else {
         const id = selected.slice(7);
         for (;;) {
           const p = await api.getPluginInfo(id);

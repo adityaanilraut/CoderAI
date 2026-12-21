@@ -1,6 +1,6 @@
 import { singleLine } from './status.js';
 
-export interface RecoveryNotice { message: string; recovery: string; cancelled: boolean }
+interface RecoveryNotice { message: string; recovery: string; cancelled: boolean }
 
 export function recoveryNotice(error: unknown): RecoveryNotice {
   const record = error && typeof error === 'object' ? error as Record<string, unknown> : undefined;

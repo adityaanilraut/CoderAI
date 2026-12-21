@@ -34,7 +34,6 @@ export async function showSettings(runtime: Runtime, view: TerminalView): Promis
     { value: '/permission', label: 'Permissions and default approval mode' }, { value: '/theme', label: `Theme: ${config.theme}` },
     { value: '/experiments', label: 'Experimental features' },
     { value: 'auto_session_title', label: `Automatic session titles: ${config.autoSessionTitle ? 'on' : 'off'}` },
-    { value: 'render_latex', label: `LaTeX rendering: ${config.renderLatex ? 'on' : 'off'}` },
     { value: 'disable_paste_burst', label: `Paste burst detection: ${config.disablePasteBurst ? 'off' : 'on'}` },
     { value: 'follow_up_behavior', label: `Follow-up behavior: ${config.followUpBehavior}`, description: 'Choose what Enter does during an agent turn' },
     { value: 'tool_call_density', label: `Tool call density: ${config.transcript.toolCallDensity}` },
@@ -46,7 +45,6 @@ export async function showSettings(runtime: Runtime, view: TerminalView): Promis
     { value: 'editor', label: `External editor: ${config.editorCommand || '$VISUAL / $EDITOR'}` },
     { value: 'status_line', label: 'Status line slots and command' },
     { value: 'tui_mode', label: `TUI mode: ${config.tuiMode}`, description: 'Transcript search, scrolling and mouse support; restart to change modes' },
-    { value: 'mermaid', label: `Mermaid preference: ${config.markdown.mermaid}`, description: 'Draw completed diagrams in the terminal; source fallback when unsupported or too wide' },
   ]);
   if (!selected) return;
   if (selected.startsWith('/')) return selected;
@@ -75,9 +73,9 @@ export async function showSettings(runtime: Runtime, view: TerminalView): Promis
     const thinking = THINKING_STYLES.find(option => option === value);
     if (!thinking) return;
     patch = { transcript: { thinking } };
-  } else if (['auto_session_title', 'render_latex', 'disable_paste_burst'].includes(selected)) {
-    const key = selected as 'auto_session_title' | 'render_latex' | 'disable_paste_burst';
-    const current = key === 'auto_session_title' ? config.autoSessionTitle : key === 'render_latex' ? config.renderLatex : config.disablePasteBurst;
+  } else if (['auto_session_title', 'disable_paste_burst'].includes(selected)) {
+    const key = selected as 'auto_session_title' | 'disable_paste_burst';
+    const current = key === 'auto_session_title' ? config.autoSessionTitle : config.disablePasteBurst;
     patch = { [key]: !current };
   } else if (selected === 'follow_up_behavior') {
     const value = await view.choose('Follow-up behavior', [
@@ -103,14 +101,13 @@ export async function showSettings(runtime: Runtime, view: TerminalView): Promis
       const command = await view.ask('Status command (default clears it):', 'Enter save · Esc cancel', config.statusLine.command);
       if (!command.trim()) return; patch = { status_line: { command: command === 'default' ? '' : command } };
     } else {
-      const items = await view.chooseMultiple('Status slots (in displayed order):', STATUS_LINE_ITEMS.map(label => ({ label })), '');
+      const items = await view.chooseMultiple('Status slots (in displayed order):', STATUS_LINE_ITEMS.map(label => ({ label })));
       if (!items) return;
       patch = { status_line: { items: items.filter(item => (STATUS_LINE_ITEMS as readonly string[]).includes(item)), command: '' } };
     }
   } else {
-    const choices = selected === 'tui_mode' ? ['regular', 'fullscreen'] : ['off', 'final'];
-    const value = await view.choose(selected === 'tui_mode' ? 'TUI mode preference' : 'Mermaid preference', choices.map(value => ({ value, label: value })));
-    if (!value) return; patch = selected === 'tui_mode' ? { tui_mode: value } : { markdown: { mermaid: value } };
+    const value = await view.choose('TUI mode preference', ['regular', 'fullscreen'].map(value => ({ value, label: value })));
+    if (!value) return; patch = { tui_mode: value };
   }
   await saveTuiConfig(runtime.harness.homeDir, patch);
   await view.reloadPreferences(); view.message('TUI preferences saved and reloaded.');

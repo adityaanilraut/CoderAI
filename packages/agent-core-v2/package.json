@@ -2,29 +2,9 @@
   "name": "@coderai/agent-core-v2",
   "version": "0.6.1",
   "private": true,
-  "description": "The unified agent engine for Kimi (v2 \u2014 DI Scope architecture)",
+  "description": "The unified agent engine for CoderAI (DI Scope architecture)",
   "license": "MIT",
-  "author": "Moonshot AI",
-  "homepage": "https://github.com/MoonshotAI/kimi-code/tree/main/packages/agent-core-v2#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/MoonshotAI/kimi-code.git",
-    "directory": "packages/agent-core-v2"
-  },
-  "bugs": {
-    "url": "https://github.com/MoonshotAI/kimi-code/issues"
-  },
-  "keywords": [
-    "kimi",
-    "agent",
-    "ai",
-    "llm",
-    "session",
-    "tools"
-  ],
-  "files": [
-    "dist"
-  ],
+  "author": "CoderAI Contributors",
   "type": "module",
   "imports": {
     "#/*": "./src/*.ts",
@@ -34,14 +14,6 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    },
-    "./remote": {
-      "types": "./src/remote/index.ts",
-      "default": "./src/remote/index.ts"
-    },
-    "./remote/server": {
-      "types": "./src/remote/server/index.ts",
-      "default": "./src/remote/server/index.ts"
     },
     "./package.json": {
       "types": "./package.json",
@@ -57,27 +29,13 @@
   },
   "dependencies": {
     "@antfu/utils": "^9.3.0",
-    "@anthropic-ai/sdk": "^0.95.2",
-    "@google/genai": "^1.49.0",
-    "@jsquash/webp": "^1.5.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@coderai/core": "workspace:*",
-    "@coderai/oauth": "workspace:*",
-    "@coderai/minidb": "workspace:*",
-    "@coderai/tree-sitter-bash": "workspace:*",
     "@mozilla/readability": "^0.6.0",
-    "@noble/hashes": "^2.0.0",
-    "ajv": "^8.18.0",
-    "ajv-formats": "^3.0.1",
     "chokidar": "^4.0.3",
     "cross-spawn": "^7.0.6",
     "ignore": "^5.3.2",
     "immer": "^11.1.0",
-    "@jimp/core": "1.6.1",
-    "@jimp/js-jpeg": "1.6.1",
-    "@jimp/js-png": "1.6.1",
-    "@jimp/plugin-crop": "1.6.1",
-    "@jimp/plugin-resize": "1.6.1",
     "jose": "^6.2.2",
     "js-yaml": "^4.1.1",
     "linkedom": "^0.18.12",
@@ -85,9 +43,7 @@
     "pathe": "^2.0.3",
     "picomatch": "^4.0.4",
     "proper-lockfile": "^4.1.2",
-    "radashi": "^12.9.1",
     "retry": "0.13.1",
-    "semver": "^7.7.4",
     "smol-toml": "^1.6.1",
     "socks": "^2.8.9",
     "tar": "^7.5.13",
@@ -96,7 +52,7 @@
     "xstate": "^5.32.5",
     "yauzl": "^3.3.0",
     "yazl": "^3.3.1",
-    "zod": "^4.3.6"
+    "zod": "4.3.6"
   },
   "devDependencies": {
     "@types/cross-spawn": "^6.0.6",
@@ -104,7 +60,6 @@
     "@types/picomatch": "^4.0.3",
     "@types/proper-lockfile": "^4.1.4",
     "@types/retry": "0.12.0",
-    "@types/semver": "^7.7.0",
     "@types/yauzl": "^2.10.3",
     "@types/yazl": "^2.4.6"
   }

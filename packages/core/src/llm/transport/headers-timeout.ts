@@ -2,7 +2,7 @@ import { Agent, EnvHttpProxyAgent, type Dispatcher } from 'undici';
 
 import { log } from '#/utils/log';
 
-export const LLM_HEADERS_TIMEOUT_ENV = 'KIMI_CODE_LLM_HEADERS_TIMEOUT_MS';
+export const LLM_HEADERS_TIMEOUT_ENV = 'CODERAI_LLM_HEADERS_TIMEOUT_MS';
 
 const MAX_HEADERS_TIMEOUT_MS = 2 ** 31 - 1;
 

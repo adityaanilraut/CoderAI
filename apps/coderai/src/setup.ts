@@ -24,7 +24,6 @@ const protocols = [
   { label: 'OpenAI Responses', description: 'openai_responses', type: 'openai_responses' },
   { label: 'Anthropic Messages', description: 'anthropic', type: 'anthropic' },
   { label: 'Google Gemini', description: 'google-genai', type: 'google-genai' },
-  { label: 'Kimi', description: 'kimi', type: 'kimi' },
   { label: 'Google Vertex AI', description: 'vertexai', type: 'vertexai' },
   { label: 'Amazon Bedrock', description: 'bedrock', type: 'bedrock' },
 ];
@@ -304,7 +303,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
       const models = visibleEntries(config.models ?? {});
       process.stdout.write(`\n  ${chalk.hex(colors.textMuted)('─'.repeat(Math.max(1, Math.min(64, (process.stdout.columns || 80) - 4))))}\n`);
       note(`${providers.length} provider${providers.length === 1 ? '' : 's'} · ${models.length} model${models.length === 1 ? '' : 's'} · Default: ${config.defaultModel || 'not set'}`);
-      if (process.env['CODERAI_MODEL_NAME'] || process.env['KIMI_MODEL_NAME']) failure('A model environment override takes priority over the saved default. Check the active provider before sending a prompt.');
+      if (process.env['CODERAI_MODEL_NAME']) failure('A model environment override takes priority over the saved default. Check the active provider before sending a prompt.');
       const current = config.defaultModel ? config.models?.[config.defaultModel] : undefined;
       const active = current && config.providers[current.provider];
       const missingKey = active?.apiKeyEnv && !process.env[active.apiKeyEnv]?.trim();
@@ -333,7 +332,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
         { label: 'Edit a model', description: 'Change an existing model ID, context limit, or capabilities' },
         { label: 'Import provider registry', description: 'Import or replace providers and models from an api.json URL' },
         { label: 'Refresh models', description: 'Check live providers and apply configured registry updates' },
-        { section: 'Other settings', label: 'Configure web search', description: 'Connect a custom Moonshot-compatible search endpoint with an API key' },
+        { section: 'Other settings', label: 'Configure web search', description: 'Connect a custom web search endpoint with an API key' },
         { label: 'View configuration', description: 'Review credentials and model aliases' },
       ], needsLogin ? 3 : missingKey ? 4 : step === 3 ? 0 : step, 'Finish setup');
       if (!action) {
@@ -354,7 +353,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
       else if (action === 4) await signIn();
       else if (action === 8) await refreshProviders(runtime);
       else if (action === 9) {
-        const existing = config.services?.moonshotSearch;
+        const existing = config.services?.webSearch;
         const baseUrl = await ask(prompt, 'Search endpoint URL', existing?.baseUrl ?? '', value => {
           try {
             const url = new URL(value);
@@ -363,7 +362,7 @@ export async function runSetup(runtime: Runtime, prompt: Prompt, discover = disc
           } catch { return 'Enter an absolute HTTP(S) endpoint URL.'; }
         });
         const apiKey = await ask(prompt, existing?.apiKey ? 'Search API key (blank keeps saved key)' : 'Search API key', '', value => value || existing?.apiKey ? '' : 'Enter a search API key.', true);
-        await runtime.harness.setConfig({ services: { moonshotSearch: { baseUrl, apiKey: apiKey || existing?.apiKey } } });
+        await runtime.harness.setConfig({ services: { webSearch: { baseUrl, apiKey: apiKey || existing?.apiKey } } });
         note('Web search configuration saved.');
       }
       else if (action === 3) {

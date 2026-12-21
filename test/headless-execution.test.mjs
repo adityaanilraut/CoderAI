@@ -35,8 +35,8 @@ for (const mode of ['configured', 'explicit']) {
   test(`${mode} background drain reports a timeout for unfinished work`, { timeout: 30000 }, async t => {
     const f = await fixture();
     t.after(f.cleanup);
-    f.env.KIMI_CODE_BACKGROUND_PRINT_BACKGROUND_MODE = mode === 'configured' ? 'drain' : 'exit';
-    f.env.KIMI_CODE_BACKGROUND_PRINT_WAIT_CEILING_S = '1';
+    f.env.CODERAI_BACKGROUND_PRINT_BACKGROUND_MODE = mode === 'configured' ? 'drain' : 'exit';
+    f.env.CODERAI_BACKGROUND_PRINT_WAIT_CEILING_S = '1';
     const wait = mode === 'explicit' ? ['--wait-background'] : [];
     const result = await f.run(['--trust', '--yolo', '--json', ...wait, '-p', 'SCENARIO background']);
     assert.equal(result.code, 1, result.stdout + result.stderr);

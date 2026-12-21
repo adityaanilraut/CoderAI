@@ -4,8 +4,7 @@ import type {
   ShellEnvironment,
 } from '@coderai/agent-core-v2/app/sessionExport/sessionExport';
 import type { EnvironmentStatus as SessionEnvironmentStatus } from '@coderai/agent-core-v2/environment/environment';
-import type { RemoteEnvironmentEntry } from '@coderai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
-import type { KimiHostIdentity, OAuthRefreshOutcome } from '@coderai/oauth';
+import type { CoderaiHostIdentity } from '@coderai/agent-core-v2/app/bootstrap/bootstrap';
 
 import type { ResumeSessionResult } from '#/replay';
 import type { PermissionMode } from '#/permission';
@@ -24,11 +23,12 @@ export type {
   ImportModelsDevProviderResult,
   ModelsDevProviderItem,
 } from '@coderai/agent-core-v2/app/kosongConfig/modelsDevImport';
-export type { ImportCustomRegistryOptions, ImportCustomRegistryResult } from '@coderai/klient';
 export type {
+  ImportCustomRegistryOptions,
+  ImportCustomRegistryResult,
   RefreshProviderModelsOptions,
   RefreshProviderModelsResponse,
-} from '@coderai/klient';
+} from '#/v2/local-facade';
 
 export type Unsubscribe = () => void;
 
@@ -58,9 +58,7 @@ export interface SessionEnvironmentsInfo {
   readonly environments: readonly SessionEnvironmentInfo[];
 }
 
-export type { RemoteEnvironmentEntry };
-
-export type { CapabilityInstallOptions, CapabilityStatus } from '@coderai/agent-core-v2/app/capability/types';
+export type RemoteEnvironmentEntry = Record<string, unknown>;
 
 export type {
   AgentReplayRecord,
@@ -92,11 +90,11 @@ export type {
   BackgroundConfig,
   ConfigDiagnostics,
   EnvironmentsConfig,
-  KimiConfig,
-  KimiConfigPatch,
+  CoderaiConfig,
+  CoderaiConfigPatch,
   LoopControl,
   ModelAlias,
-  MoonshotServiceConfig,
+  RemoteServiceConfig,
   OAuthRef,
   ProviderConfig,
   ProviderType,
@@ -130,20 +128,6 @@ export type {
   PluginSummary,
   ReloadSummary,
 } from '@coderai/agent-core-v2/app/plugin/types';
-export type {
-  MarketplaceLocation,
-  MarketplaceUpdateStatus,
-  PluginMarketplace,
-  PluginClient,
-  PluginMarketplaceClassification,
-  PluginMarketplaceDistribution,
-  PluginMarketplaceEntry,
-  PluginMarketplaceLocale,
-  PluginMarketplaceLocalizedText,
-  PluginMarketplacePlatform,
-  PluginMarketplaceTier,
-  ReadPluginMarketplaceOptions,
-} from '@coderai/agent-core-v2/app/plugin/marketplace';
 export type { InstallPluginInput } from '@coderai/agent-core-v2/app/plugin/plugin';
 export type { SkillSummary } from '@coderai/agent-core-v2/features/skill/catalog/types';
 export type { ToolInfo } from '#/tool';
@@ -165,7 +149,7 @@ export interface GetCronTasksResult {
   readonly tasks: readonly CronTaskSnapshot[];
 }
 
-export type { KimiHostIdentity, OAuthRefreshOutcome };
+export type { CoderaiHostIdentity };
 // Host UI capabilities are an agent-core-v2 seam (`BootstrapInput.args.uiCapabilities`);
 // hosts name them through `CoderaiHarnessOptions.uiCapabilities`, so the type is public here.
 export type { HostUiCapability };
@@ -336,7 +320,7 @@ export interface PromptSubmissionResult {
 }
 
 export interface CoderaiHarnessOptions {
-  readonly identity?: KimiHostIdentity | undefined;
+  readonly identity?: CoderaiHostIdentity | undefined;
   readonly homeDir?: string | undefined;
   readonly configPath?: string | undefined;
   readonly autoLoadConfig?: boolean | undefined;
@@ -355,17 +339,11 @@ export interface CoderaiHarnessOptions {
    */
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly telemetry?: TelemetryClient | undefined;
-  readonly onOAuthRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
-  /**
-   * Opt into the interactive SSH password retry. `askpassCommand` must
-   * re-enter a process whose entry runs `runSshAskpass` from the
-   * `./ssh-askpass` subpath when `isSshAskpassEnvironment()` holds.
-   */
-  readonly sshPassword?: KimiSshPasswordOptions;
+  readonly sshPassword?: CoderaiSshPasswordOptions;
   readonly sessionStartedProperties?: TelemetryProperties;
 }
 
-export interface KimiSshPasswordOptions {
+export interface CoderaiSshPasswordOptions {
   readonly prompt: (environmentId: string) => Promise<string | undefined>;
   readonly askpassCommand: readonly [string, ...string[]];
 }
@@ -393,7 +371,7 @@ export interface CreateSessionOptions {
   readonly agentFiles?: readonly string[];
   readonly sessionStartedProperties?: TelemetryProperties;
   /**
-   * Print-mode (`kimi -p`) only: when the main agent ends a turn while
+   * Print-mode (`coderai -p`) only: when the main agent ends a turn while
    * background subagents (`kind === 'agent'`) are still running, hold the turn
    * open and idle-wait until they all finish, flushing their completions into
    * the turn so the model can react before the run exits. Ignored by
@@ -579,7 +557,6 @@ export interface SessionStatus {
   readonly permission: PermissionMode;
   readonly planMode: boolean;
   readonly swarmMode?: boolean;
-  readonly towerMode?: boolean;
   readonly loopLifecycleEvents?: boolean;
   readonly contextTokens: number;
   readonly maxContextTokens: number;
@@ -628,9 +605,6 @@ export interface AddAdditionalDirResult {
 export type ResumedSessionState = Pick<ResumeSessionResult, 'sessionMetadata' | 'agents' | 'warning'>;
 
 export interface ResumedSessionSummary extends SessionSummary, ResumedSessionState { }
-
-/** Compatibility alias for the upstream SDK option name. */
-export type KimiHarnessOptions = CoderaiHarnessOptions;
 
 /** File history uses engine turn IDs (zero based), not prompt positions. */
 export interface TurnChanges {

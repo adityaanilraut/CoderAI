@@ -106,7 +106,7 @@ function cachedBinaryPath(environment: Environment | undefined): string {
       return environment.path?.join(homeDir, '.coderai', 'bin', binary) ?? `${homeDir}/.coderai/bin/${binary}`;
     }
   }
-  const override = process.env['KIMI_CODE_HOME'];
+  const override = process.env['CODERAI_HOME'];
   if (override !== undefined && override !== '') return join(override, 'bin', binaryName());
   return join(homedir(), '.coderai', 'bin', binaryName());
 }

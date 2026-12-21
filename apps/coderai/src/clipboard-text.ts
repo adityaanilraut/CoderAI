@@ -4,7 +4,7 @@ import { getNativeClipboard } from '@coderai/pi-tui';
 export type ClipboardCopyMethod = 'native' | 'osc52' | 'tmux';
 
 export function osc52ClipboardRequest(text: string, env: NodeJS.ProcessEnv, tty: boolean): string | undefined {
-  if (!tty || env['KIMI_CODE_CLIPBOARD_OSC52'] !== '1') return undefined;
+  if (!tty || env['CODERAI_CLIPBOARD_OSC52'] !== '1') return undefined;
   const sequence = `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`;
   return env['TMUX'] ? `\x1bPtmux;${sequence.replaceAll('\x1b', '\x1b\x1b')}\x1b\\` : sequence;
 }
@@ -41,5 +41,5 @@ export async function copyTextToClipboard(text: string): Promise<ClipboardCopyMe
     catch { /* OSC 52 may still reach the outer terminal. */ }
   }
   if (osc52) return 'osc52';
-  throw new Error(remote ? 'Set KIMI_CODE_CLIPBOARD_OSC52=1 to copy through the terminal.' : 'No clipboard is available.');
+  throw new Error(remote ? 'Set CODERAI_CLIPBOARD_OSC52=1 to copy through the terminal.' : 'No clipboard is available.');
 }

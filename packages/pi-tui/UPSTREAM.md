@@ -8,6 +8,6 @@ Covered by the fullscreen selection, focus and prediction PTY tests in `test/ter
 
 ## Transcript search entry point
 
-The host keeps `openTranscriptSearch(query?)` when incorporating Kimi Code's Ctrl+F search. It strips terminal control sequences from prefilled queries and leaves active host dialogs in focus.
+The host keeps `openTranscriptSearch(query?)` when incorporating CoderAI's Ctrl+F search. It strips terminal control sequences from prefilled queries and leaves active host dialogs in focus.
 
 Covered by the fullscreen search tests in `test/phase56-features.test.mjs` and `test/terminal-safety.test.mjs`.

@@ -29,10 +29,7 @@ export interface ITelemetryService {
   readonly _serviceBrand: undefined;
 
   track(event: string, properties?: TelemetryProperties): void;
-  track2<K extends TelemetryEventName, E extends TelemetryEventPayload<K> = never>(
-    event: K,
-    properties?: StrictPropertyCheck<TelemetryEventPayload<K>, E>,
-  ): void;
+  track2(event: string, properties?: unknown): void;
   withContext(patch: TelemetryContextPatch): ITelemetryService;
   setContext(patch: TelemetryContextPatch): void;
   getContext(): Readonly<TelemetryContextPatch>;

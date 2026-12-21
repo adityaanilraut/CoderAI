@@ -1,9 +1,10 @@
 import { Error2 } from '#/_base/errors/errors';
-import { isRegistryCredential, readCustomRegistrySource } from '@coderai/oauth';
 import {
   credentialConflictMessage,
   declaredProviderCredential,
-} from '@coderai/oauth/provider-credential';
+  isRegistryCredential,
+  readCustomRegistrySource,
+} from '#/llm-adapter/registry/index';
 import {
   BUDGET_THINKING_EFFORTS,
   matchKnownAnthropicModelProfile,

@@ -35,7 +35,7 @@ function withAnthropicProfile(model: ModelAlias, providerType?: ProviderType): M
   if (modelName === undefined) return model;
   const protocol = model.protocol ?? providerType;
   const profile =
-    providerType !== undefined && providerType !== 'kimi' && protocol === 'anthropic'
+    providerType !== undefined && protocol === 'anthropic'
       ? (matchKnownAnthropicModelProfile(modelName) ?? matchUnknownClaudeProfile(modelName))
       : matchKnownAnthropicModelProfile(modelName);
   if (profile === undefined) return model;

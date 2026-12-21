@@ -8,7 +8,7 @@ import { fixture } from './fixture.mjs';
 
 async function archive(entryCount = 0) {
   const zip = new ZipFile();
-  zip.addBuffer(Buffer.from(JSON.stringify({ name: 'bounded-fixture', description: 'Fixture plugin' })), 'kimi.plugin.json');
+  zip.addBuffer(Buffer.from(JSON.stringify({ name: 'bounded-fixture', description: 'Fixture plugin' })), 'coderai.plugin.json');
   for (let index = 0; index < entryCount; index++) {
     zip.addReadStreamLazy(`file-${index}.txt`, { size: 0, compress: false },
       callback => queueMicrotask(() => callback(null, Readable.from([]))));
@@ -47,10 +47,10 @@ test('plugin ZIP downloads apply size and entry limits and clean temporary files
   const manyEntries = await runInstall('many.zip');
   assert.equal(manyEntries.code, 1, manyEntries.stdout + manyEntries.stderr);
   assert.match(manyEntries.stderr, /exceeds 10,000 entries/i);
-  assert.ok((await readdir(f.root)).every(name => !name.startsWith('kimi-plugin-zip-')));
+  assert.ok((await readdir(f.root)).every(name => !name.startsWith('coderai-plugin-zip-')));
 
   const result = await runInstall('valid.zip');
   assert.equal(result.code, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /bounded-fixture/);
-  assert.ok((await readdir(f.root)).every(name => !name.startsWith('kimi-plugin-zip-')));
+  assert.ok((await readdir(f.root)).every(name => !name.startsWith('coderai-plugin-zip-')));
 });

@@ -11,7 +11,7 @@ const palettes = {
 };
 export const colors = { ...palettes.dark };
 const builtInNames = ['auto', 'dark', 'light'] as const;
-export const BACKGROUND_QUERY_TIMEOUT = 200;
+const BACKGROUND_QUERY_TIMEOUT = 200;
 let selectedTheme = 'auto';
 let themeVersion = 0;
 let detectedScheme: 'dark' | 'light' | undefined;

@@ -33,19 +33,19 @@ const OAuthRefSchema = z.object({
 
 type _AssertOAuthRef = AssertExact<Equal<z.infer<typeof OAuthRefSchema>, OAuthRef>>;
 
-export const MoonshotServiceConfigSchema = z.object({
+export const RemoteServiceConfigSchema = z.object({
   baseUrl: z.string().optional(),
   apiKey: z.string().optional(),
   oauth: OAuthRefSchema.optional(),
   customHeaders: StringRecordSchema.optional(),
 });
 
-export type MoonshotServiceConfig = z.infer<typeof MoonshotServiceConfigSchema>;
+export type RemoteServiceConfig = z.infer<typeof RemoteServiceConfigSchema>;
 
 export const ServicesConfigSchema = z
   .object({
-    moonshotSearch: MoonshotServiceConfigSchema.optional(),
-    moonshotFetch: MoonshotServiceConfigSchema.optional(),
+    webSearch: RemoteServiceConfigSchema.optional(),
+    webFetch: RemoteServiceConfigSchema.optional(),
   })
   .passthrough();
 
@@ -53,20 +53,20 @@ export type ServicesConfig = z.infer<typeof ServicesConfigSchema>;
 
 export const WEB_SEARCH_BASE_URL_ENV = 'CODERAI_SEARCH_BASE_URL';
 export const WEB_SEARCH_API_KEY_ENV = 'CODERAI_SEARCH_API_KEY';
-export const WEB_FETCH_BASE_URL_ENV = 'KIMI_WEB_FETCH_BASE_URL';
-export const WEB_FETCH_API_KEY_ENV = 'KIMI_WEB_FETCH_API_KEY';
+export const WEB_FETCH_BASE_URL_ENV = 'CODERAI_WEB_FETCH_BASE_URL';
+export const WEB_FETCH_API_KEY_ENV = 'CODERAI_WEB_FETCH_API_KEY';
 
 const nonBlankEnv = (raw: string): string | undefined => {
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
-const moonshotSearchEnvBindings = envBindings(MoonshotServiceConfigSchema, {
+const webSearchEnvBindings = envBindings(RemoteServiceConfigSchema, {
   baseUrl: { env: WEB_SEARCH_BASE_URL_ENV, parse: nonBlankEnv },
   apiKey: { env: WEB_SEARCH_API_KEY_ENV, parse: nonBlankEnv },
 });
 
-const moonshotFetchEnvBindings = envBindings(MoonshotServiceConfigSchema, {
+const webFetchEnvBindings = envBindings(RemoteServiceConfigSchema, {
   baseUrl: { env: WEB_FETCH_BASE_URL_ENV, parse: nonBlankEnv },
   apiKey: { env: WEB_FETCH_API_KEY_ENV, parse: nonBlankEnv },
 });
@@ -74,8 +74,8 @@ const moonshotFetchEnvBindings = envBindings(MoonshotServiceConfigSchema, {
 export const servicesEnvBindings: EnvBindings<ServicesConfig> = envBindings(
   ServicesConfigSchema,
   {
-    moonshotSearch: moonshotSearchEnvBindings,
-    moonshotFetch: moonshotFetchEnvBindings,
+    webSearch: webSearchEnvBindings,
+    webFetch: webFetchEnvBindings,
   },
 );
 
@@ -83,28 +83,25 @@ const servicesCredentialEnvOverlay: ConfigEffectiveOverlay = {
   apply(effective, getEnv, validate) {
     const services = effective[SERVICES_SECTION];
     if (!isPlainObject(services)) return [];
-    const moonshotSearch = isolateEnvServiceCredentials(
-      services['moonshotSearch'],
+    const webSearch = isolateEnvServiceCredentials(
+      services['webSearch'],
       getEnv,
       WEB_SEARCH_BASE_URL_ENV,
       WEB_SEARCH_API_KEY_ENV,
     );
-    const moonshotFetch = isolateEnvServiceCredentials(
-      services['moonshotFetch'],
+    const webFetch = isolateEnvServiceCredentials(
+      services['webFetch'],
       getEnv,
       WEB_FETCH_BASE_URL_ENV,
       WEB_FETCH_API_KEY_ENV,
     );
-    if (
-      moonshotSearch === services['moonshotSearch'] &&
-      moonshotFetch === services['moonshotFetch']
-    ) {
+    if (webSearch === services['webSearch'] && webFetch === services['webFetch']) {
       return [];
     }
     effective[SERVICES_SECTION] = validate(SERVICES_SECTION, {
       ...services,
-      moonshotSearch,
-      moonshotFetch,
+      webSearch,
+      webFetch,
     });
     return [SERVICES_SECTION];
   },
@@ -125,15 +122,15 @@ function isolateEnvServiceCredentials(
   return { ...rest, apiKey };
 }
 
-const stripMoonshotSearchEnv = stripEnvBoundFields(moonshotSearchEnvBindings);
-const stripMoonshotFetchEnv = stripEnvBoundFields(moonshotFetchEnvBindings);
+const stripWebSearchEnv = stripEnvBoundFields(webSearchEnvBindings);
+const stripWebFetchEnv = stripEnvBoundFields(webFetchEnvBindings);
 
 export const stripServicesEnv: ConfigStripEnv<ServicesConfig> = (value, raw, getEnv) => {
   if (!isPlainObject(value)) return value;
   let out: ServicesConfig | undefined;
   for (const [key, strip] of [
-    ['moonshotSearch', stripMoonshotSearchEnv],
-    ['moonshotFetch', stripMoonshotFetchEnv],
+    ['webSearch', stripWebSearchEnv],
+    ['webFetch', stripWebFetchEnv],
   ] as const) {
     const entry = value[key];
     if (entry === undefined) continue;
@@ -176,8 +173,8 @@ function serviceEntryFromToml(data: Record<string, unknown>): Record<string, unk
 export const servicesToToml = (value: unknown, rawSnake: unknown): unknown => {
   if (!isPlainObject(value)) return value;
   const out = cloneRecord(rawSnake);
-  writeService(out, 'moonshot_search', value['moonshotSearch']);
-  writeService(out, 'moonshot_fetch', value['moonshotFetch']);
+  writeService(out, 'web_search', value['webSearch']);
+  writeService(out, 'web_fetch', value['webFetch']);
   return out;
 };
 

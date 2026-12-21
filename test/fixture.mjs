@@ -235,8 +235,8 @@ export async function fixture() {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const env = { ...process.env };
-  for (const key of Object.keys(env)) if (key.startsWith('KIMI_') || key.startsWith('CODERAI_')) delete env[key];
-  Object.assign(env, { CODERAI_HOME: home, CODERAI_MODEL_NAME: 'fixture-model', CODERAI_MODEL_PROVIDER_TYPE: 'openai', CODERAI_MODEL_API_KEY: 'test-only-key', CODERAI_MODEL_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, CODERAI_MODEL_CAPABILITIES: 'none', KIMI_LOG_LEVEL: 'off', NO_COLOR: '1' });
+  for (const key of Object.keys(env)) if (key.startsWith('CODERAI_') || key.startsWith('CODERAI_')) delete env[key];
+  Object.assign(env, { CODERAI_HOME: home, CODERAI_MODEL_NAME: 'fixture-model', CODERAI_MODEL_PROVIDER_TYPE: 'openai', CODERAI_MODEL_API_KEY: 'test-only-key', CODERAI_MODEL_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, CODERAI_MODEL_CAPABILITIES: 'none', CODERAI_LOG_LEVEL: 'off', NO_COLOR: '1' });
   const run = (args = [], input = '', { env: runEnv = env } = {}) => new Promise((resolveRun, reject) => {
     const child = spawn(testRuntime, [cli, ...args], { cwd, env: runEnv, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';

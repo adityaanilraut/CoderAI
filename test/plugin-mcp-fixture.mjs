@@ -5,7 +5,7 @@ import { join } from 'node:path';
 export async function checkNodePlugin(fixture, run) {
   const root = join(fixture.root, 'node-plugin');
   await mkdir(root);
-  await writeFile(join(root, 'kimi.plugin.json'), JSON.stringify({
+  await writeFile(join(root, 'coderai.plugin.json'), JSON.stringify({
     name: 'node-fixture',
     mcpServers: { demo: { command: 'node', args: ['./server.cjs'] } },
   }));

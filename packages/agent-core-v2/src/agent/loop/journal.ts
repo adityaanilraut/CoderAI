@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { freeze } from 'immer';
 
-import { toKimiErrorPayload } from '#/errors';
+import { toCoderaiErrorPayload } from '#/errors';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 import type { IWireService } from '#/wire/wire';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
@@ -493,7 +493,7 @@ export class LoopJournal {
           turnId: event.turnId,
           reason: turnReason(event.outcome),
           error: event.outcome.type === 'failed' && event.outcome.error !== undefined
-            ? toKimiErrorPayload(event.outcome.error)
+            ? toCoderaiErrorPayload(event.outcome.error)
             : undefined,
           durationMs: event.durationMs,
           stopReason: event.stopReason,

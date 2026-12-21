@@ -37,8 +37,8 @@ import { FILE_HISTORY_BLOB_PREFIX } from '#/features/fileHistory/fileHistoryServ
 
 const SESSION_LOG_REL = 'logs/coderai.log';
 const GLOBAL_LOG_REL = 'logs/global/coderai.log';
-const WEB_LOG_REL = 'logs/kimi-web.jsonl';
-const DESKTOP_LOG_REL = 'logs/kimi-desktop.log';
+const WEB_LOG_REL = 'logs/web.jsonl';
+const DESKTOP_LOG_REL = 'logs/desktop.log';
 
 export class SessionExportService implements ISessionExportService {
   declare readonly _serviceBrand: undefined;
@@ -93,7 +93,7 @@ export class SessionExportService implements ISessionExportService {
       globalLogPath: resolveGlobalLogPath(this.bootstrap.homeDir),
       desktopLogPath:
         input.includeDesktopLog === true
-          ? join(this.bootstrap.homeDir, 'logs', 'kimi-code-desktop.log')
+          ? join(this.bootstrap.homeDir, 'logs', 'desktop.log')
           : undefined,
       webLog: options.webLog,
       signal: options.signal,
@@ -315,7 +315,7 @@ export async function exportSessionDirectory(input: {
 function defaultExportZipName(sessionId: string, now: Date): string {
   const shortId = sessionId.slice(0, 8);
   const timestamp = now.toISOString().replaceAll(/[-:]/g, '').replace(/T/, '-').slice(0, 15);
-  return `kimi-debug-${shortId}-${timestamp}.zip`;
+  return `coderai-debug-${shortId}-${timestamp}.zip`;
 }
 
 function sessionZipEntryPath(entry: SessionZipEntry): string {

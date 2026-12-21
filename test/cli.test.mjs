@@ -15,11 +15,11 @@ test('built CLI: help, plain output, JSON, pipes, tools, approvals, validation, 
     assert.equal(result.code, 0, result.stderr);
     assert.match(result.stdout, /does not require an account login/);
     assert.match(result.stdout, /OPENAI_API_KEY/);
-    assert.doesNotMatch(result.stdout + result.stderr, /kimi\.com|authorize_device|user_code/);
+    assert.doesNotMatch(result.stdout + result.stderr, /authorize_device|user_code/);
     assert.equal(f.requests.length, count);
     assert.doesNotMatch((await f.run(['--help'])).stdout, /login|logout/);
   });
-  await t.test('OpenAI-compatible defaults accept a standard API key without Kimi credentials', async () => {
+  await t.test('OpenAI-compatible defaults accept a standard API key', async () => {
     const provider = f.env.CODERAI_MODEL_PROVIDER_TYPE;
     const key = f.env.CODERAI_MODEL_API_KEY;
     const standardKey = f.env.OPENAI_API_KEY;
@@ -70,16 +70,10 @@ test('built CLI: help, plain output, JSON, pipes, tools, approvals, validation, 
     assert.ok(f.requests.some(r => JSON.stringify(r).includes('TEST_INSTRUCTION_42')));
     assert.ok(f.requests.some(r => JSON.stringify(r).includes('CoderAI')));
   });
-  await t.test('no product server, original checkout, or Kimi home is accessed', async () => {
+  await t.test('no product server or external home directory is accessed', async () => {
     const env = await guardedRuntimeEnv(f);
     const result = await f.run(['--trust', '-p', 'hello'], '', { env });
     assert.equal(result.code, 0, result.stderr);
-  });
-  await t.test('Kimi provider retains its real request and tool path', async () => {
-    f.env.CODERAI_MODEL_PROVIDER_TYPE = 'kimi';
-    const result = await f.run(['--trust', '-p', 'hello']); assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /deterministic provider/);
-    f.env.CODERAI_MODEL_PROVIDER_TYPE = 'openai';
   });
   await t.test('piped content follows explicit prompt separated by a blank line', async () => {
     const result = await f.run(['-p', 'SCENARIO pipe'], 'pipe payload'); assert.equal(result.code, 0, result.stderr); assert.match(result.stdout, /SCENARIO pipe\n\npipe payload/);
@@ -148,16 +142,16 @@ test('built CLI: help, plain output, JSON, pipes, tools, approvals, validation, 
     assert.notEqual(events(isolated)[0].sessionId, latest);
     assert.match(isolated.stderr, /No saved conversation/);
   });
-  await t.test('out-of-workspace reads follow Kimi defaults and background children stop on exit', async () => {
+  await t.test('out-of-workspace reads are allowed by default and background children stop on exit', async () => {
     await writeFile(join(f.root, 'outside.txt'), 'private outside content');
     const outside = await f.run(['-p', 'SCENARIO outside', '--json']);
     assert.equal(outside.code, 0, outside.stderr);
     assert.ok(!events(outside).some(e => e.type === 'coderai.approval'));
     assert.ok(f.requests.filter(r => JSON.stringify(r.messages).includes('SCENARIO outside')).some(r => JSON.stringify(r.messages).includes('private outside content')));
-    f.env.KIMI_CODE_BACKGROUND_PRINT_BACKGROUND_MODE = 'exit';
+    f.env.CODERAI_BACKGROUND_PRINT_BACKGROUND_MODE = 'exit';
     let bg;
     try { bg = await f.run(['-p', 'SCENARIO background', '--yolo', '--json']); }
-    finally { delete f.env.KIMI_CODE_BACKGROUND_PRINT_BACKGROUND_MODE; }
+    finally { delete f.env.CODERAI_BACKGROUND_PRINT_BACKGROUND_MODE; }
     assert.equal(bg.code, 0, bg.stderr);
     assert.ok(events(bg).some(e => e.type === 'background.task.started'));
     const pid = Number(await readFile(join(f.cwd, 'background.pid'), 'utf8'));

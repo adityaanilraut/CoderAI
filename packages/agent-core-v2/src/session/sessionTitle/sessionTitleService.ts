@@ -1,45 +1,33 @@
-import {
-  KIMI_CODE_PROVIDER_NAME,
-  OAuthError,
-  fetchChatTitle,
-  kimiCodeToolsUrl,
-  parseKimiCodeCustomHeaders,
-  resolveKimiCodeRuntimeAuth,
-} from '@coderai/oauth';
-
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { ILogService } from '#/_base/log/log';
+import { abortable, createDeadlineAbortSignal } from '#/_base/utils/abort';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { LifecycleScope } from '#/app/scopes';
 import type { SessionTitleGenerationFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { ILogService } from '#/_base/log/log';
-import { IOAuthService } from '#/app/auth/auth';
 import { IEventService } from '#/app/event/event';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
-import { IHostRequestHeaders } from '#/llm-adapter/model/host-request-headers';
-import { IProviderService } from '#/llm-adapter/provider/provider';
-import { isOAuthCatalogVendor } from '#/llm-adapter/provider/provider-definition';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
+import { createUserMessage } from '@coderai/core/llm/message';
 
 import { IAgentTitlePromptSource } from './agentTitlePromptSource';
 import { ISessionTitleService, type SessionTitleSource } from './sessionTitle';
 
 const MAX_GENERATED_TITLE_LENGTH = 200;
-
 const MAX_TITLE_INPUT_LENGTH = 1000;
-
 const MAX_TITLE_PROMPTS = 3;
-
 const MAX_TITLE_USER_SEGMENT = 400;
-
 const MAX_TITLE_FIRST_TURN_ASSISTANT = 300;
-
 const MAX_TITLE_DIGEST_USER_SEGMENT = 200;
-
 const MAX_TITLE_DIGEST_ASSISTANT = 200;
-
 const MAX_TITLE_DIGEST_INPUT_LENGTH = 3000;
+const TITLE_REQUEST_TIMEOUT_MS = 15_000;
+const TITLE_MAX_OUTPUT_TOKENS = 48;
+
+const TITLE_SYSTEM_PROMPT =
+  'Generate a concise, descriptive title (3 to 7 words, no quotes, no trailing punctuation, plain text only) summarizing the following conversation excerpt.';
 
 type TitleGenerationResult =
   | { title: string; outcome: 'ok' | 'truncated' }
@@ -55,9 +43,6 @@ export class SessionTitleService implements ISessionTitleService {
     @ISessionMetadata private readonly metadata: ISessionMetadata,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @IEventService private readonly eventService: IEventService,
-    @IProviderService private readonly providers: IProviderService,
-    @IOAuthService private readonly oauth: IOAuthService,
-    @IHostRequestHeaders private readonly hostHeaders: IHostRequestHeaders,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ILogService private readonly log: ILogService,
   ) {}
@@ -128,64 +113,62 @@ export class SessionTitleService implements ISessionTitleService {
     const promptSource = main.accessor.get(IAgentTitlePromptSource);
     const input = await composeTitleInput(promptSource, source);
     if (input === undefined) return { reason: 'no_input' };
-    return this.generateAndApply(input, force);
+    return this.generateAndApply(main.accessor.get(IAgentLoopService), input, force);
   }
 
   private async generateAndApply(
+    loop: IAgentLoopService,
     chatContent: string,
     force: boolean,
   ): Promise<TitleGenerationResult> {
     const current = await this.metadata.read();
     if (!force && current.titleKind === 'custom') return { reason: 'custom_title' };
-    const provider = this.providers.get(KIMI_CODE_PROVIDER_NAME);
-    if (
-      provider === undefined ||
-      !isOAuthCatalogVendor(provider.type) ||
-      provider.oauth === undefined
-    ) {
-      return { reason: 'provider_unavailable' };
-    }
-    const runtimeAuth = resolveKimiCodeRuntimeAuth({
-      configuredBaseUrl: provider.baseUrl,
-      configuredOAuthRef: provider.oauth,
-    });
-    const tokenProvider = this.oauth.resolveTokenProvider(
-      KIMI_CODE_PROVIDER_NAME,
-      runtimeAuth.oauthRef,
-    );
-    if (tokenProvider === undefined) return { reason: 'token_unavailable' };
-    let token: string;
+
+    const controller = new AbortController();
+    const deadline = createDeadlineAbortSignal(controller.signal, TITLE_REQUEST_TIMEOUT_MS);
+    let rawTitle: string;
     try {
-      token = await tokenProvider.getAccessToken();
-    } catch (error) {
-      if (!(error instanceof OAuthError)) throw error;
-      this.log.debug(`chat_title request unavailable: ${error.message}`);
-      return { reason: 'oauth_unavailable' };
-    }
-    const requestTitle = (accessToken: string) =>
-      fetchChatTitle(kimiCodeToolsUrl(runtimeAuth.baseUrl), accessToken, chatContent, {
-        headers: {
-          ...parseKimiCodeCustomHeaders(),
-          ...this.hostHeaders.headers,
-          ...provider.customHeaders,
+      const requester = await loop.requester.prepareOperation(
+        {
+          maxOutputSize: TITLE_MAX_OUTPUT_TOKENS,
+          source: () => ({
+            type: 'operation',
+            turnId: 0,
+            requestKind: 'session_title',
+          }),
         },
-      });
-    let result = await requestTitle(token);
-    if (result.kind === 'error' && result.status === 401) {
-      try {
-        token = await tokenProvider.getAccessToken({ force: true });
-      } catch (error) {
-        if (!(error instanceof OAuthError)) throw error;
-        this.log.debug(`chat_title request unavailable: ${error.message}`);
-        return { reason: 'oauth_unavailable' };
+        deadline.signal,
+      );
+      const outcome = await abortable(
+        requester.generate(
+          {
+            content: {
+              messages: [createUserMessage(chatContent)],
+            },
+            model: {},
+            profile: { systemPrompt: TITLE_SYSTEM_PROMPT, tools: [] },
+          },
+          { signal: deadline.signal },
+        ),
+        deadline.signal,
+      );
+      if (outcome.type !== 'done') {
+        return { reason: 'request_failed' };
       }
-      result = await requestTitle(token);
+      rawTitle = extractPlainTextTitle(outcome.message.content);
+    } catch (error) {
+      this.log.debug(
+        `session title generation failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { reason: 'request_failed' };
+    } finally {
+      deadline.clear();
     }
-    if (result.kind !== 'ok') {
-      this.log.debug(`chat_title request failed: ${result.message}`);
+
+    if (rawTitle.length === 0) {
       return { reason: 'request_failed' };
     }
-    const title = result.title.slice(0, MAX_GENERATED_TITLE_LENGTH);
+    const title = rawTitle.slice(0, MAX_GENERATED_TITLE_LENGTH);
     const applied = await this.metadata.setGeneratedTitleIfUncustomized(title, { force });
     if (!applied) return { reason: 'custom_title' };
     this.eventService.publish(
@@ -200,9 +183,32 @@ export class SessionTitleService implements ISessionTitleService {
     );
     return {
       title,
-      outcome: result.title.length > MAX_GENERATED_TITLE_LENGTH ? 'truncated' : 'ok',
+      outcome: rawTitle.length > MAX_GENERATED_TITLE_LENGTH ? 'truncated' : 'ok',
     };
   }
+}
+
+function extractPlainTextTitle(content: readonly unknown[]): string {
+  const parts: string[] = [];
+  for (const part of content) {
+    if (
+      typeof part === 'object' &&
+      part !== null &&
+      'type' in part &&
+      part.type === 'text' &&
+      'text' in part &&
+      typeof part.text === 'string'
+    ) {
+      parts.push(part.text);
+    }
+  }
+  const firstLine = parts
+    .join('')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return '';
+  return firstLine.replace(/^["'`]+|["'`]+$/g, '').replace(/[.!?]+$/, '').trim();
 }
 
 function titleInputFromPrompts(prompts: readonly string[]): string | undefined {

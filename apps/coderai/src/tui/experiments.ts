@@ -12,7 +12,7 @@ export class ExperimentsDialog extends ChoiceDialog {
   private updateItems(): void {
     this.setItems(this.features.map(feature => ({ value: feature.id,
       label: `${this.changes.get(feature.id) ?? feature.enabled ? '[on]' : '[off]'} ${feature.title}`,
-      description: `${feature.id}${feature.id.includes('-') ? ` (${feature.id.replaceAll('-', '_')})` : ''} · ${feature.source === 'env' || feature.source === 'master-env' ? `locked by ${feature.source === 'env' ? feature.env : 'KIMI_CODE_EXPERIMENTAL_FLAG'}` : feature.source} · ${feature.description}`,
+      description: `${feature.id}${feature.id.includes('-') ? ` (${feature.id.replaceAll('-', '_')})` : ''} · ${feature.source === 'env' || feature.source === 'master-env' ? `locked by ${feature.source === 'env' ? feature.env : 'CODERAI_EXPERIMENTAL_FLAG'}` : feature.source} · ${feature.description}`,
     })));
     this.setNotice(`${this.changes.size} change(s) · Space toggles · Enter saves and reloads · Esc cancels`);
   }
@@ -47,5 +47,4 @@ export async function showExperiments(runtime: Runtime, view: TerminalView): Pro
   }
   view.message('Experimental features saved. Session configuration refreshed.');
   if (dialog.changes.get('notify_user')) view.notice('Start a new session to use Updates if this session was created with the feature disabled.');
-  if (dialog.changes.has('tower')) view.notice('Tower tools take effect after restarting CoderAI.');
 }

@@ -8,7 +8,6 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   isSubagentMeta,
   subagentParentAgentId,
-  subagentProfileName,
   subagentSwarmItem,
 } from '#/session/agentLifecycle/subagentMetadata';
 import type { AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
@@ -21,7 +20,6 @@ registerEvent2Class(TurnEnded);
 export type AgentRole =
   | 'main'
   | 'btw'
-  | 'tower_worker'
   | 'swarm_member'
   | 'subagent'
   | 'other';
@@ -35,7 +33,6 @@ export type TurnTrigger =
   | 'goal_continuation'
   | 'cron'
   | 'background_task'
-  | 'tower_inbox'
   | 'shell_background'
   | 'other';
 
@@ -52,7 +49,6 @@ export interface RequestMetadata {
 export function agentRoleOf(agentId: string, meta: AgentMeta | undefined): AgentRole {
   if (agentId === MAIN_AGENT_ID) return 'main';
   if (meta?.labels?.['btw'] === 'true') return 'btw';
-  if (subagentProfileName(meta) === 'tower-worker') return 'tower_worker';
   if (subagentSwarmItem(meta) !== undefined) return 'swarm_member';
   return isSubagentMeta(meta) ? 'subagent' : 'other';
 }
@@ -78,7 +74,6 @@ export function turnTriggerOf(origin: PromptOrigin | undefined): TurnTrigger {
     case 'task':
       return 'background_task';
     case 'injection':
-      if (origin.variant === 'tower_inbox') return 'tower_inbox';
       if (origin.variant === 'shell_command_backgrounded') return 'shell_background';
       return 'other';
     default:

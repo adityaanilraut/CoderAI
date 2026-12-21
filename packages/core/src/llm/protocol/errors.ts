@@ -51,12 +51,6 @@ export class ThinkingConfigError extends SyntaxRequestFormatError {
   }
 }
 
-export function unresolvedMediaRefError(ref: string): SyntaxRequestFormatError {
-  return new SyntaxRequestFormatError(
-    `Unresolved media reference '${ref}': messages must be lowered before encoding`,
-  );
-}
-
 export function isAbortError(error: unknown): boolean {
   if (error instanceof DOMException && error.name === 'AbortError') return true;
   if (error instanceof Error && error.name === 'AbortError') return true;

@@ -2,13 +2,13 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { GoogleGenAI as GenAIClient } from '@google/genai';
 import type OpenAI from 'openai';
 
-import type { BearerTokenProvider } from '@coderai/oauth';
+export interface BearerTokenProvider {
+  getAccessToken(options?: { readonly force?: boolean | undefined }): Promise<string>;
+}
 import type { ChatProviderError, ModelCapability } from '@coderai/agent-core-v2';
 
 import type { ModelAlias, OAuthRef, ProviderType } from '#/config/index';
 import type { Logger } from '#/logging/index';
-
-export type { BearerTokenProvider };
 
 export interface ProviderRequestAuth {
   apiKey?: string;
@@ -18,7 +18,6 @@ export interface ProviderRequestAuth {
 export type ProviderConfig =
   | ({ type: 'anthropic' } & AnthropicOptions)
   | ({ type: 'openai' } & OpenAILegacyOptions)
-  | ({ type: 'kimi' } & KimiOptions)
   | ({ type: 'google-genai' } & GoogleGenAIOptions)
   | ({ type: 'openai_responses' } & OpenAIResponsesOptions)
   | ({ type: 'vertexai' } & GoogleGenAIOptions);
@@ -34,7 +33,6 @@ interface AnthropicOptions {
   stream?: boolean | undefined;
   adaptiveThinking?: boolean | undefined;
   supportEfforts?: readonly string[] | undefined;
-  kimiThinking?: boolean | undefined;
   betaApi?: boolean | undefined;
   clientFactory?: (auth: ProviderRequestAuth) => Anthropic;
   convertError?: (error: unknown) => ChatProviderError | undefined;
@@ -53,16 +51,6 @@ interface OpenAILegacyOptions {
   toolMessageConversion?: ToolMessageConversion | undefined;
   clientFactory?: (auth: ProviderRequestAuth) => OpenAI;
   generationKwargs?: OpenAILegacyGenerationKwargs | undefined;
-}
-
-interface KimiOptions {
-  apiKey?: string | undefined;
-  baseUrl?: string | undefined;
-  model: string;
-  stream?: boolean | undefined;
-  defaultHeaders?: Record<string, string> | undefined;
-  generationKwargs?: GenerationKwargs | undefined;
-  clientFactory?: (auth: ProviderRequestAuth) => OpenAI;
 }
 
 interface GoogleGenAIOptions {

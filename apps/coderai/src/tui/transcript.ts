@@ -447,7 +447,7 @@ export class ConversationTranscript extends Container {
     this.turnStartedAt = undefined; this.beginAssistant();
   }
   private endAssistant(): void {
-    this.assistant?.markdown.setTransient(false); this.assistant = undefined; this.assistantText = ''; this.assistantSanitizer = new TerminalSanitizer();
+    this.assistant = undefined; this.assistantText = ''; this.assistantSanitizer = new TerminalSanitizer();
   }
   beginAssistant(newTurn = true): void {
     this.finishThinking(); this.endAssistant();
@@ -468,7 +468,7 @@ export class ConversationTranscript extends Container {
   delta(text: string): void {
     this.finishThinking(); this.breakGroup();
     if (!this.assistant) {
-      this.assistant = new AssistantBlock(); this.assistant.markdown.setTransient(true); this.addChild(this.assistant);
+      this.assistant = new AssistantBlock(); this.addChild(this.assistant);
     }
     const clean = this.assistantSanitizer.write(text);
     this.assistantText += clean; this.lastAssistantText += clean; this.assistant.markdown.setText(this.assistantText);
@@ -523,7 +523,7 @@ export class ConversationTranscript extends Container {
     this.pending.get(id)!.complete(result.output, result.isError); this.pending.delete(id);
   }
   finishTurn(agentId = 'main'): void {
-    if (agentId === 'main') { this.assistant?.markdown.setTransient(false); this.finishThinking(); this.breakGroup(); }
+    if (agentId === 'main') { this.finishThinking(); this.breakGroup(); }
     for (const [id, card] of this.pending) {
       if (card.call.agentId !== agentId) continue;
       card.state = 'interrupted'; card.swarm.interrupt(); this.pending.delete(id);

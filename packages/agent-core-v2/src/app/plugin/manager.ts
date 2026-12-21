@@ -11,7 +11,6 @@ import type { McpServerConfig } from '#/mcpCore/config-schema';
 
 import { downloadZip, extractZip } from './archive';
 import { tagMcpCredentialOrigin } from '#/mcpCore/credential-policy';
-import { PluginAvailabilityStore } from './availability';
 import { loadPluginCommand } from './commands';
 import { resolveGithubCommitSha, resolveGithubSource } from './github-resolver';
 import { parseManifest, type ParsedManifestResult } from './manifest';
@@ -41,10 +40,7 @@ import {
 } from './types';
 
 export interface PluginManagerOptions {
-  readonly kimiHomeDir: string;
-  readonly client?: 'desktop' | 'cli';
-  readonly platform?: NodeJS.Platform;
-  readonly availability?: PluginAvailabilityStore;
+  readonly coderaiHomeDir: string;
   readonly discoverSkills?: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
 }
 
@@ -89,10 +85,7 @@ type PluginInspection = Pick<
 const INSPECTION_CACHE_LIMIT = 20;
 
 export class PluginManager {
-  private readonly kimiHomeDir: string;
-  private readonly client: 'desktop' | 'cli';
-  private readonly platform: NodeJS.Platform;
-  private readonly availability: PluginAvailabilityStore;
+  private readonly coderaiHomeDir: string;
   private readonly discoverSkills: (roots: readonly SkillRoot[]) => Promise<SkillDiscoveryResult>;
   private readonly packages: PluginPackageCache;
   private readonly inspections = new Map<string, PluginInspection>();
@@ -100,17 +93,13 @@ export class PluginManager {
   private records = new Map<string, PluginRecord>();
 
   constructor(options: PluginManagerOptions) {
-    this.kimiHomeDir = options.kimiHomeDir;
-    this.client = options.client ?? 'cli';
-    this.platform = options.platform ?? process.platform;
-    this.availability = options.availability ?? new PluginAvailabilityStore(options.kimiHomeDir);
+    this.coderaiHomeDir = options.coderaiHomeDir;
     this.discoverSkills = options.discoverSkills ?? discoverFileSkills;
-    this.packages = new PluginPackageCache(options.kimiHomeDir);
+    this.packages = new PluginPackageCache(options.coderaiHomeDir);
   }
 
   async load(): Promise<void> {
-    await this.availability.refresh();
-    const file = await readInstalled(this.kimiHomeDir);
+    const file = await readInstalled(this.coderaiHomeDir);
     const next = new Map<string, PluginRecord>();
     for (const entry of file.plugins) {
       next.set(entry.id, await this.materialize(entry));
@@ -118,23 +107,12 @@ export class PluginManager {
     this.records = next;
   }
 
-  private recordAvailable(record: PluginRecord): boolean {
-    return this.availability.supports(record, this.client, this.platform);
-  }
-
-  private requireAvailable(record: PluginRecord): void {
-    if (!this.recordAvailable(record)) throw pluginNotFound(record.id);
-  }
-
   list(): readonly PluginRecord[] {
-    return [...this.records.values()]
-      .filter((record) => this.recordAvailable(record))
-      .toSorted((a, b) => a.id.localeCompare(b.id));
+    return [...this.records.values()].toSorted((a, b) => a.id.localeCompare(b.id));
   }
 
   get(id: string): PluginRecord | undefined {
-    const record = this.records.get(normalizePluginId(id));
-    return record !== undefined && this.recordAvailable(record) ? record : undefined;
+    return this.records.get(normalizePluginId(id));
   }
 
   async install(source: string, options: PluginInstallOptions = {}): Promise<PluginRecord> {
@@ -221,7 +199,7 @@ export class PluginManager {
                 expectedPluginId: options.expectedPluginId,
                 fetchImpl: options.fetchImpl,
               });
-        zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-zip-'));
+        zipTmpDir = await mkdtemp(path.join(tmpdir(), 'coderai-plugin-zip-'));
         sourceRoot = await extractZip(buffer, zipTmpDir);
       }
 
@@ -261,7 +239,7 @@ export class PluginManager {
           { details: { migrateFrom, pluginId: id } },
         );
       }
-      managedCopy = await copyPluginToManagedRoot(this.kimiHomeDir, id, sourceRoot);
+      managedCopy = await copyPluginToManagedRoot(this.coderaiHomeDir, id, sourceRoot);
       const normalizedRoot = managedCopy.root;
       const managedParsed = await parseManifest(normalizedRoot);
       const existing = this.records.get(id);
@@ -365,7 +343,6 @@ export class PluginManager {
     const key = normalizePluginId(id);
     const current = this.records.get(key);
     if (current === undefined) throw pluginNotFound(id);
-    this.requireAvailable(current);
     if (current.enabled === enabled) return;
     const next = new Map(this.records);
     next.set(key, { ...current, enabled, updatedAt: new Date().toISOString() });
@@ -377,7 +354,6 @@ export class PluginManager {
     const key = normalizePluginId(id);
     const current = this.records.get(key);
     if (current === undefined) throw pluginNotFound(id);
-    this.requireAvailable(current);
     if (current.manifest?.mcpServers?.[server] === undefined) {
       throw new Error2(
         ErrorCodes.MCP_SERVER_NOT_FOUND,
@@ -407,7 +383,6 @@ export class PluginManager {
     const key = normalizePluginId(id);
     const current = this.records.get(key);
     if (current === undefined) throw pluginNotFound(id);
-    this.requireAvailable(current);
     const next = new Map(this.records);
     next.delete(key);
     await this.persist(next);
@@ -416,7 +391,7 @@ export class PluginManager {
 
   async checkUpdates(): Promise<readonly PluginUpdateStatus[]> {
     const records = [...this.records.values()].filter(
-      (record) => this.recordAvailable(record) && record.source === 'github' && record.github !== undefined,
+      (record) => record.source === 'github' && record.github !== undefined,
     );
     const results = await Promise.all(
       records.map(async (record) => {
@@ -434,8 +409,7 @@ export class PluginManager {
 
   async reload(requiredSkill?: RequiredPluginSkill): Promise<ReloadSummary> {
     const prevIds = new Set(this.list().map((record) => record.id));
-    await this.availability.refresh();
-    const file = await readInstalled(this.kimiHomeDir);
+    const file = await readInstalled(this.coderaiHomeDir);
     const next = new Map<string, PluginRecord>();
     const errors: Array<{ id: string; message: string }> = [];
     for (const entry of file.plugins) {
@@ -463,14 +437,14 @@ export class PluginManager {
   enabledHooks(): readonly HookDef[] {
     const out: HookDef[] = [];
     for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const hook of record.manifest.hooks ?? []) {
         out.push({
           ...hook,
           cwd: record.root,
           env: {
-            KIMI_CODE_HOME: this.kimiHomeDir,
-            KIMI_PLUGIN_ROOT: record.root,
+            CODERAI_HOME: this.coderaiHomeDir,
+            CODERAI_PLUGIN_ROOT: record.root,
           },
         });
       }
@@ -482,7 +456,7 @@ export class PluginManager {
     const out: PluginCommandDef[] = [];
     const records = [...this.records.values()];
     for (const record of records) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const entry of record.manifest.commands ?? []) {
         const def = await loadPluginCommand({
           commandPath: entry.path,
@@ -498,7 +472,7 @@ export class PluginManager {
   pluginSkillRoots(): readonly SkillRoot[] {
     const roots: SkillRoot[] = [];
     for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const dir of record.manifest.skills ?? []) {
         roots.push({
           path: dir,
@@ -514,7 +488,7 @@ export class PluginManager {
   pluginAgentRoots(): readonly PluginAgentRoot[] {
     const roots: PluginAgentRoot[] = [];
     for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const dir of record.manifest.agents ?? []) {
         roots.push({ path: dir, source: 'plugin' });
       }
@@ -525,7 +499,7 @@ export class PluginManager {
   enabledSessionStarts(): readonly EnabledPluginSessionStart[] {
     const out: EnabledPluginSessionStart[] = [];
     for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok') continue;
+      if (!record.enabled || record.state !== 'ok') continue;
       const skill = record.manifest?.sessionStart?.skill;
       if (skill === undefined) continue;
       out.push({ pluginId: record.id, skillName: skill });
@@ -536,7 +510,7 @@ export class PluginManager {
   enabledSystemPrompts(): readonly EnabledPluginSystemPrompt[] {
     const out: EnabledPluginSystemPrompt[] = [];
     for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok') continue;
+      if (!record.enabled || record.state !== 'ok') continue;
       const content = record.manifest?.systemPrompt;
       if (content === undefined) continue;
       out.push({ pluginId: record.id, content });
@@ -547,13 +521,13 @@ export class PluginManager {
   enabledMcpServers(): Record<string, McpServerConfig> {
     const out: Record<string, McpServerConfig> = {};
     for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || !record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (!record.enabled || record.state !== 'ok' || record.manifest === undefined) continue;
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
         if (!isMcpServerEnabled(record, name, config)) continue;
         const effective = withPluginMcpRuntime(
           withMcpServerEnabled(config, true),
           record.root,
-          this.kimiHomeDir,
+          this.coderaiHomeDir,
         );
         out[pluginMcpRuntimeName(record.id, name)] = tagMcpCredentialOrigin(effective, `plugin:${record.id}`);
       }
@@ -564,13 +538,13 @@ export class PluginManager {
   mcpServerEntries(): readonly PluginMcpServerEntry[] {
     const out: PluginMcpServerEntry[] = [];
     for (const record of this.records.values()) {
-      if (!this.recordAvailable(record) || record.state !== 'ok' || record.manifest === undefined) continue;
+      if (record.state !== 'ok' || record.manifest === undefined) continue;
       for (const [name, config] of Object.entries(record.manifest.mcpServers ?? {})) {
         const enabled = record.enabled && isMcpServerEnabled(record, name, config);
         const effective = withPluginMcpRuntime(
           withMcpServerEnabled(config, enabled),
           record.root,
-          this.kimiHomeDir,
+          this.coderaiHomeDir,
         );
         out.push({
           name: pluginMcpRuntimeName(record.id, name),
@@ -637,7 +611,7 @@ export class PluginManager {
       expectedPluginId: options.expectedPluginId,
       fetchImpl: options.fetchImpl,
     });
-    const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'kimi-plugin-inspect-'));
+    const zipTmpDir = await mkdtemp(path.join(tmpdir(), 'coderai-plugin-inspect-'));
     try {
       const sourceRoot = await extractZip(buffer, zipTmpDir);
       const parsed = await parseManifest(sourceRoot);
@@ -707,7 +681,7 @@ export class PluginManager {
       capabilities: record.capabilities,
       github: record.github,
     }));
-    await writeInstalled(this.kimiHomeDir, { version: 1, plugins: installed });
+    await writeInstalled(this.coderaiHomeDir, { version: 1, plugins: installed });
   }
 
   private async materialize(
@@ -842,11 +816,11 @@ async function normalizeInstallRoot(rootPath: string): Promise<string> {
 }
 
 async function copyPluginToManagedRoot(
-  kimiHomeDir: string,
+  coderaiHomeDir: string,
   id: string,
   sourceRoot: string,
 ): Promise<ManagedPluginCopy> {
-  const managedRoot = path.join(kimiHomeDir, 'plugins', 'managed', id);
+  const managedRoot = path.join(coderaiHomeDir, 'plugins', 'managed', id);
   const managedDir = path.dirname(managedRoot);
   await mkdir(managedDir, { recursive: true });
   const stagingRoot = await mkdtemp(path.join(managedDir, `${id}-`));
@@ -1113,14 +1087,14 @@ function withMcpServerEnabled(config: McpServerConfig, enabled: boolean): McpSer
 function withPluginMcpRuntime(
   config: McpServerConfig,
   pluginRoot: string,
-  kimiHomeDir: string,
+  coderaiHomeDir: string,
 ): McpServerConfig {
   if (config.transport === 'http' || config.transport === 'sse') return config;
 
   const env = {
     ...config.env,
-    KIMI_CODE_HOME: kimiHomeDir,
-    KIMI_PLUGIN_ROOT: pluginRoot,
+    CODERAI_HOME: coderaiHomeDir,
+    CODERAI_PLUGIN_ROOT: pluginRoot,
   };
 
   if (config.command === 'node' && isElectron()) {

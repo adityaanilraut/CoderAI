@@ -52,7 +52,6 @@ export class StatusFooter implements Component {
       state.permission === 'yolo' ? chalk.hex(colors.warning).bold('[YOLO]') : '',
       state.permission === 'auto' ? chalk.hex(colors.warning).bold('[AUTO]') : '',
       state.swarmMode ? chalk.hex(colors.primary)('[SWARM]') : '',
-      state.towerMode ? chalk.hex(colors.primary)('[TOWER]') : '',
     ].filter(Boolean).join(' ');
     const prefix = badges ? badges + ' ' : '';
     const cwd = chalk.hex(colors.textMuted)(this.workspace);

@@ -8,8 +8,8 @@ import {
   reconcileProviderCredentialUpdate,
   type CustomRegistryProviderEntry,
   type CustomRegistrySource,
-  type ManagedKimiConfigShape,
-} from '@coderai/oauth';
+  type RegistryConfigShape,
+} from '#/llm-adapter/registry/index';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
@@ -273,11 +273,11 @@ export class ModelsDevImportService implements IModelsDevImportService {
     const previousDefault = config.inspect<string>(DEFAULT_MODEL_SECTION).userValue;
     const previousDefaultProvider = config.inspect<string>(DEFAULT_PROVIDER_SECTION).userValue;
     const previousThinking =
-      config.inspect<ManagedKimiConfigShape['thinking']>(THINKING_SECTION).userValue;
+      config.inspect<RegistryConfigShape['thinking']>(THINKING_SECTION).userValue;
     const next = {
       providers: { ...providers },
       models: { ...config.inspect<ModelsSection>(MODELS_SECTION).userValue },
-    } as ManagedKimiConfigShape;
+    } as RegistryConfigShape;
     next.defaultModel = previousDefault;
     next['defaultProvider'] = previousDefaultProvider;
     next.thinking = previousThinking;

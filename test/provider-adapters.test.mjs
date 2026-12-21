@@ -83,7 +83,7 @@ test('headless reports incomplete stream termination as a failure', { timeout: 2
       choices: [{ index: 0, delta: { content: 'Some partial text.' }, finish_reason: null }],
     }));
   });
-  f.env.KIMI_LOOP_MAX_ATTEMPTS_PER_STEP = '1';
+  f.env.CODERAI_LOOP_MAX_ATTEMPTS_PER_STEP = '1';
   const result = await f.run(['--trust', '--json', '-p', 'Use the incomplete response fixture']);
   assert.equal(result.code, 1, result.stderr + result.stdout);
   const events = result.stdout.trim().split('\n').map(line => JSON.parse(line));

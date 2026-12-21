@@ -92,18 +92,6 @@ export function degradeLeadingMediaParts(
   );
 }
 
-export function degradeOlderMediaParts(
-  messages: readonly Message[],
-  keepRecent: number,
-  replacement?: MediaReplacement,
-): readonly Message[] {
-  return degradeLeadingMediaParts(
-    messages,
-    Math.max(0, countMediaParts(messages) - keepRecent),
-    replacement,
-  );
-}
-
 export function captureMediaKeys(messages: readonly Message[]): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const message of messages) {
@@ -112,19 +100,6 @@ export function captureMediaKeys(messages: readonly Message[]): ReadonlySet<stri
     }
   }
   return keys;
-}
-
-export function stripMediaParts(
-  messages: readonly Message[],
-  keys: ReadonlySet<string> = captureMediaKeys(messages),
-  replacement?: MediaReplacement,
-): readonly Message[] {
-  return replaceMediaParts(
-    messages,
-    MEDIA_STRIPPED_PLACEHOLDERS,
-    (part) => keys.has(mediaKeyOf(part)),
-    replacement,
-  );
 }
 
 const MEDIA_RECOVERY_ID = 'media-degrade';

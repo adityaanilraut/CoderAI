@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { extractError, formatEntry, redactCtx } from './formatter';
+import { extractError, formatEntry } from './formatter';
 import { RotatingFileSink } from './sinks';
 import {
   type LogContext,
@@ -13,7 +13,7 @@ import {
   levelEnabled,
 } from './types';
 
-const ROOT_SYMBOL = Symbol.for('kimi.logger.root');
+const ROOT_SYMBOL = Symbol.for('coderai.logger.root');
 
 class RootLoggerImpl implements RootLogger {
   private config: LoggingConfig | undefined;
@@ -70,18 +70,6 @@ function getRootInternal(): RootLoggerImpl {
   const fresh = new RootLoggerImpl();
   globalAny[ROOT_SYMBOL] = fresh;
   return fresh;
-}
-
-export function getRootLogger(): RootLogger {
-  return getRootInternal();
-}
-
-export function flushDiagnosticLogs(): Promise<boolean> {
-  return getRootInternal().flush();
-}
-
-export function flushDiagnosticLogsSync(): void {
-  getRootInternal().flushSync();
 }
 
 class LoggerImpl implements Logger {
@@ -190,20 +178,6 @@ function mergeCtx(
 }
 
 export const log: Logger = new LoggerImpl({});
-
-export function redact<T>(value: T): T {
-  if (value === null || typeof value !== 'object') return value;
-  return redactCtx({ value: value as unknown })['value'] as T;
-}
-
-export async function __resetRootLoggerForTest(): Promise<void> {
-  const globalAny = globalThis as Record<symbol, unknown>;
-  const existing = globalAny[ROOT_SYMBOL];
-  if (existing instanceof RootLoggerImpl) {
-    await existing.__shutdownForTest();
-  }
-  globalAny[ROOT_SYMBOL] = undefined;
-}
 
 export function resolveGlobalLogPath(homeDir: string): string {
   return join(homeDir, 'logs', 'coderai.log');

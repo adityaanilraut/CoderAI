@@ -70,9 +70,9 @@ test('Phase 3 terminal capabilities and OSC 52 are explicit', () => {
   assert.equal(animationFrameRate('60'), 60);
   for (const value of ['0', '61', '2.5', 'abc']) assert.equal(animationFrameRate(value), undefined);
   assert.equal(osc52ClipboardRequest('hi', {}, true), undefined);
-  assert.equal(osc52ClipboardRequest('hi', { KIMI_CODE_CLIPBOARD_OSC52: '1' }, false), undefined);
-  assert.equal(osc52ClipboardRequest('hi', { KIMI_CODE_CLIPBOARD_OSC52: '1' }, true), '\x1b]52;c;aGk=\x07');
-  assert.equal(osc52ClipboardRequest('hi', { KIMI_CODE_CLIPBOARD_OSC52: '1', TMUX: 'fake' }, true), '\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\');
+  assert.equal(osc52ClipboardRequest('hi', { CODERAI_CLIPBOARD_OSC52: '1' }, false), undefined);
+  assert.equal(osc52ClipboardRequest('hi', { CODERAI_CLIPBOARD_OSC52: '1' }, true), '\x1b]52;c;aGk=\x07');
+  assert.equal(osc52ClipboardRequest('hi', { CODERAI_CLIPBOARD_OSC52: '1', TMUX: 'fake' }, true), '\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\');
 });
 
 test('Phase 3 program status handles overlapping child and root interactions', () => {

@@ -7,8 +7,6 @@ export interface Cause {
   readonly details?: Readonly<Record<string, unknown>>;
 }
 
-export const INTERRUPTED: Cause = { by: 'loop', reason: 'interrupted' };
-
 export const STEERED: Cause = { by: 'loop', reason: 'steered' };
 
 export const CRASHED: Cause = { by: 'loop', reason: 'crashed' };

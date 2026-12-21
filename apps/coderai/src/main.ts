@@ -7,9 +7,7 @@ import { sanitizeTerminalText, writeTerminalOutput } from './tui/sanitize.js';
 import type {} from './bundled-assets.js';
 
 async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
-  const { Runtime, configureTextBuildWorkerRuntime } = await import('./runtime.js');
-  const worker = globalThis.__coderaiBundledAssets?.worker;
-  configureTextBuildWorkerRuntime(worker ? await worker() : fileURLToPath(new URL('./text-build-worker.mjs', import.meta.url)));
+  const { Runtime } = await import('./runtime.js');
   return new Runtime(options);
 }
 
@@ -74,7 +72,7 @@ catalog.command('add <providerId>').description('import a provider and its model
   .option('--base-url <url>', 'override the inference endpoint')
   .option('--key-env <name>', 'read the inference API key from this environment variable')
   .action((id: string, options: { baseUrl?: string; keyEnv?: string }) => withConfig((runtime, { addCatalogProvider }) => addCatalogProvider(runtime, id, options)));
-providers.command('import <url> [key-env]').description('import or replace providers from a Kimi-compatible api.json registry').action((url: string, keyEnv?: string) => withConfig((runtime, { importProviders }) => importProviders(runtime, url, keyEnv)));
+providers.command('import <url> [key-env]').description('import or replace providers from an api.json registry').action((url: string, keyEnv?: string) => withConfig((runtime, { importProviders }) => importProviders(runtime, url, keyEnv)));
 providers.command('refresh').description('refresh registries and check live provider model lists').action(() => withConfig((runtime, { refreshProviders }) => refreshProviders(runtime)));
 providers.command('remove <id>').description('remove a provider and its associated models').action((id: string) => withConfig((runtime, { removeProvider }) => removeProvider(runtime, id)));
 const models = program.command('models').description('manage configured model aliases');
@@ -116,21 +114,11 @@ plugins.command('mcp <action> <id> <server>').description('enable or disable a p
   .action((action: string, id: string, server: string) => withPlugins(async (runtime, { pluginAction }) => {
     writeTerminalOutput(await pluginAction(runtime.harness, 'mcp', [action, id, server]) + '\n');
   }));
-plugins.command('capabilities [action] [id]').description('list, inspect or install a capability')
-  .action((action?: string, id?: string) => withPlugins(async (runtime, { capabilityText, installCapabilityAndWait, pluginAction }) => {
-    if (action === 'install' && id) {
-      const abort = new AbortController(); const cancel = () => abort.abort();
-      process.on('SIGINT', cancel); process.on('SIGTERM', cancel);
-      try { writeTerminalOutput(capabilityText(await installCapabilityAndWait(runtime.harness, id, { signal: abort.signal })) + '\n'); }
-      finally { process.off('SIGINT', cancel); process.off('SIGTERM', cancel); }
-    } else writeTerminalOutput(await pluginAction(runtime.harness, 'capabilities', [action, id].filter((value): value is string => value !== undefined)) + '\n');
-  }));
 program.command('skills').description('inspect available skills').command('list').action(() => withRuntime(async runtime => {
   if (runtime.options.trust) await runtime.trust(async () => false);
   const skills = await runtime.harness.listWorkspaceSkills(runtime.options.cwd);
   writeTerminalOutput((skills.map(skill => `${skill.name} (${skill.source})${skill.description ? ` — ${skill.description}` : ''}`).join('\n') || 'No skills available.') + '\n');
 }));
-program.command('import-sessions').description('import recent Claude Code and Codex sessions').action(() => withRuntime(async runtime => (await import('./session-import/command.js')).runImportSessionsCommand(runtime)));
 const sessions = program.command('sessions').description('manage saved conversations');
 function listOptions(cmd: Command): Command {
   return cmd.option('--all', 'list across every workspace').option('--archived', 'include archived conversations')
@@ -162,12 +150,6 @@ sessions.command('export <id> [path]').description('export a saved conversation 
     if (!options.zip && !path) throw new Error('A Markdown output path is required. Use --zip for an archive.');
     writeTerminalOutput(`${options.zip ? await exportSessionZip(runtime, id, path) : await exportSessionMarkdown(runtime, id, path!)}\n`);
   }));
-sessions.command('import <source> <path>').description('import a local codex or claude-code session').action((source: string, path: string) => withSessions(async (runtime, { importSession }) => {
-  if (source !== 'codex' && source !== 'claude-code') throw new Error('Import source must be codex or claude-code.');
-  const result = await importSession(runtime, source, path);
-  writeTerminalOutput(`${result.id}\t${result.status}\n`);
-  for (const issue of result.issues) process.stderr.write(`Import: ${sanitizeTerminalText(issue)}\n`);
-}, true));
 program.action(async options => {
   if (options.setup) {
     if (options.prompt !== undefined || options.resume || options.continue || options.model || options.json || options.attach.length || options.waitBackground || options.plan || options.agent || options.agentFile.length || options.skillsDir.length || options.addDir.length || options.yolo) throw new Error('--setup cannot be combined with conversation options.');
@@ -198,7 +180,7 @@ program.action(async options => {
   const isGoalPrompt = /^\/goal(?:\s|$)/.test(prompt.trim());
   const isSkillPrompt = /^\/skill:|\s\/[^\s/]+/.test(prompt);
   const mentionsMedia = /\.(?:png|jpe?g|gif|webp|bmp|tiff?|mp3|wav|m4a|ogg|flac|aac|mp4|mov|mkv|webm|avi)\b/i.test(prompt);
-  const backgroundEnabled = options.waitBackground === true || Boolean(process.env['KIMI_CODE_BACKGROUND_PRINT_BACKGROUND_MODE']?.trim());
+  const backgroundEnabled = options.waitBackground === true || Boolean(process.env['CODERAI_BACKGROUND_PRINT_BACKGROUND_MODE']?.trim());
   const disabledTools =
     isHeadless && !options.resume && !options.continue && !options.agent && process.env['CODERAI_HEADLESS_ALL_TOOLS'] !== '1'
       ? [

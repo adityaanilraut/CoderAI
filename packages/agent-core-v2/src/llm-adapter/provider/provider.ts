@@ -16,7 +16,6 @@ export interface ProviderConfig {
 
   baseUrl?: string;
   searchUrl?: string;
-  feedbackUrl?: string;
   customHeaders?: Record<string, string>;
   defaultModel?: string;
 

@@ -10,7 +10,7 @@ import { resolveProviderEndpoint } from '#/llm-adapter/provider/provider-definit
 
 import { ENV_MODEL_PROVIDER_KEY } from './configSection';
 
-export const ENV_MODEL_ALIAS_KEY = '__kimi_env_model__';
+export const ENV_MODEL_ALIAS_KEY = '__coderai_env_model__';
 
 const DEFAULT_CAPABILITIES = ['image_in', 'thinking'];
 
@@ -84,18 +84,18 @@ function withoutKey(value: unknown, key: string): unknown {
   return out;
 }
 
-export const kimiModelEnvOverlay: ConfigEffectiveOverlay = {
+export const coderaiModelEnvOverlay: ConfigEffectiveOverlay = {
   apply(effective, getEnv, validate) {
-    const model = trimmed(getEnv('KIMI_MODEL_NAME'));
+    const model = trimmed(getEnv('CODERAI_MODEL_NAME'));
     const temperature = parseFloatEnv(
-      getEnv('KIMI_MODEL_TEMPERATURE'),
-      'KIMI_MODEL_TEMPERATURE',
+      getEnv('CODERAI_MODEL_TEMPERATURE'),
+      'CODERAI_MODEL_TEMPERATURE',
     );
-    const topP = parseFloatEnv(getEnv('KIMI_MODEL_TOP_P'), 'KIMI_MODEL_TOP_P');
-    const thinkingKeep = trimmed(getEnv('KIMI_MODEL_THINKING_KEEP'));
+    const topP = parseFloatEnv(getEnv('CODERAI_MODEL_TOP_P'), 'CODERAI_MODEL_TOP_P');
+    const thinkingKeep = trimmed(getEnv('CODERAI_MODEL_THINKING_KEEP'));
     const maxCompletionTokens =
-      parseCompletionTokens(getEnv('KIMI_MODEL_MAX_COMPLETION_TOKENS')) ??
-      parseCompletionTokens(getEnv('KIMI_MODEL_MAX_TOKENS'));
+      parseCompletionTokens(getEnv('CODERAI_MODEL_MAX_COMPLETION_TOKENS')) ??
+      parseCompletionTokens(getEnv('CODERAI_MODEL_MAX_TOKENS'));
 
     const changed: string[] = [];
 
@@ -113,23 +113,23 @@ export const kimiModelEnvOverlay: ConfigEffectiveOverlay = {
       return changed;
     }
 
-    const maxContextRaw = trimmed(getEnv('KIMI_MODEL_MAX_CONTEXT_SIZE'));
+    const maxContextRaw = trimmed(getEnv('CODERAI_MODEL_MAX_CONTEXT_SIZE'));
     const maxContextSize =
       maxContextRaw === undefined
         ? DEFAULT_MODEL_CONTEXT_SIZE
-        : parsePositiveInt(maxContextRaw, 'KIMI_MODEL_MAX_CONTEXT_SIZE');
+        : parsePositiveInt(maxContextRaw, 'CODERAI_MODEL_MAX_CONTEXT_SIZE');
 
-    const maxOutputRaw = trimmed(getEnv('KIMI_MODEL_MAX_OUTPUT_SIZE'));
+    const maxOutputRaw = trimmed(getEnv('CODERAI_MODEL_MAX_OUTPUT_SIZE'));
     const maxOutputSize =
       maxOutputRaw === undefined
         ? undefined
-        : parsePositiveInt(maxOutputRaw, 'KIMI_MODEL_MAX_OUTPUT_SIZE');
-    const capabilities = parseCapabilities(getEnv('KIMI_MODEL_CAPABILITIES')) ?? DEFAULT_CAPABILITIES;
-    const displayName = trimmed(getEnv('KIMI_MODEL_DISPLAY_NAME'));
-    const reasoningKey = trimmed(getEnv('KIMI_MODEL_REASONING_KEY'));
+        : parsePositiveInt(maxOutputRaw, 'CODERAI_MODEL_MAX_OUTPUT_SIZE');
+    const capabilities = parseCapabilities(getEnv('CODERAI_MODEL_CAPABILITIES')) ?? DEFAULT_CAPABILITIES;
+    const displayName = trimmed(getEnv('CODERAI_MODEL_DISPLAY_NAME'));
+    const reasoningKey = trimmed(getEnv('CODERAI_MODEL_REASONING_KEY'));
     const adaptiveThinking = parseBooleanVar(
-      getEnv('KIMI_MODEL_ADAPTIVE_THINKING'),
-      'KIMI_MODEL_ADAPTIVE_THINKING',
+      getEnv('CODERAI_MODEL_ADAPTIVE_THINKING'),
+      'CODERAI_MODEL_ADAPTIVE_THINKING',
     );
 
     const alias: Record<string, unknown> = {
@@ -151,14 +151,14 @@ export const kimiModelEnvOverlay: ConfigEffectiveOverlay = {
     const providers = asRecord(effective['providers']);
     const envProvider = asRecord(providers[ENV_MODEL_PROVIDER_KEY]);
     const providerType =
-      typeof envProvider['type'] === 'string' ? envProvider['type'] : 'kimi';
+      typeof envProvider['type'] === 'string' ? envProvider['type'] : 'openai';
     const providerBaseUrl =
       typeof envProvider['baseUrl'] === 'string' && envProvider['baseUrl'].length > 0
         ? envProvider['baseUrl']
         :
           resolveProviderEndpoint(providerType, envBagOf(getEnv)).baseUrl;
     const providerPatch: Record<string, unknown> = {};
-    if (envProvider['type'] === undefined) providerPatch['type'] = 'kimi';
+    if (envProvider['type'] === undefined) providerPatch['type'] = 'openai';
     if (providerBaseUrl !== undefined && envProvider['baseUrl'] === undefined) {
       providerPatch['baseUrl'] = providerBaseUrl;
     }
@@ -230,11 +230,11 @@ function collectModelOverrides(input: {
 // using the same field-level stripping as the other engine config sections.
 registerConfigSection('modelOverrides', { parse: asRecord }, {
   stripEnv: stripEnvBoundFields<Record<string, unknown>>({
-    temperature: { env: 'KIMI_MODEL_TEMPERATURE', parse: raw => parseFloatEnv(raw, 'KIMI_MODEL_TEMPERATURE') },
-    topP: { env: 'KIMI_MODEL_TOP_P', parse: raw => parseFloatEnv(raw, 'KIMI_MODEL_TOP_P') },
-    thinkingKeep: { env: 'KIMI_MODEL_THINKING_KEEP', parse: trimmed },
-    maxCompletionTokens: { env: 'KIMI_MODEL_MAX_COMPLETION_TOKENS', deprecatedEnv: 'KIMI_MODEL_MAX_TOKENS', parse: parseCompletionTokens },
+    temperature: { env: 'CODERAI_MODEL_TEMPERATURE', parse: raw => parseFloatEnv(raw, 'CODERAI_MODEL_TEMPERATURE') },
+    topP: { env: 'CODERAI_MODEL_TOP_P', parse: raw => parseFloatEnv(raw, 'CODERAI_MODEL_TOP_P') },
+    thinkingKeep: { env: 'CODERAI_MODEL_THINKING_KEEP', parse: trimmed },
+    maxCompletionTokens: { env: 'CODERAI_MODEL_MAX_COMPLETION_TOKENS', deprecatedEnv: 'CODERAI_MODEL_MAX_TOKENS', parse: parseCompletionTokens },
   }),
 });
 
-registerConfigOverlay(kimiModelEnvOverlay);
+registerConfigOverlay(coderaiModelEnvOverlay);

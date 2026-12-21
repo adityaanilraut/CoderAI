@@ -57,7 +57,7 @@ import {
 import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import { TurnEnded, TurnPrompt, type TurnReplyModel } from './turnOps';
 import type { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
-import { ErrorCodes, Error2, isError2, toKimiErrorPayload } from '#/errors';
+import { ErrorCodes, Error2, isError2, toCoderaiErrorPayload } from '#/errors';
 import type {
   AfterStepContext,
   AfterStepTool,
@@ -921,7 +921,7 @@ export class AgentTurnProjection {
       else turn.ready.reject(new Error2(ErrorCodes.INTERNAL, 'Turn ended before first step'));
     }
     const durationMs = promptOnly ? 0 : Date.now() - turn.startedAt;
-    const error = result.type === 'failed' ? toKimiErrorPayload(result.error) : undefined;
+    const error = result.type === 'failed' ? toCoderaiErrorPayload(result.error) : undefined;
     const requestId = this.turnRequestId(promptOnly, result.type === 'cancelled', result.type === 'completed');
     const modelSteps = this.options.attribution.finishModelSteps(this.options.scopeContext.agentId, turn.id);
     const interruptReason = result.type === 'completed' ? undefined : interruptReasonFor(result);

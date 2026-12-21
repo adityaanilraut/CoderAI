@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 
 test('workspace trust is explicit and persists across invocations', { timeout: 30000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
-  f.env.KIMI_CODE_TRUST_WORKSPACE = 'true';
+  f.env.CODERAI_TRUST_WORKSPACE = 'true';
   const untrusted = await f.run(['-p', 'hello']);
   assert.equal(untrusted.code, 1, untrusted.stderr);
   assert.match(untrusted.stderr, /Workspace is not trusted/);
@@ -19,7 +19,7 @@ test('workspace trust is explicit and persists across invocations', { timeout: 3
   assert.equal(saved.code, 0, saved.stderr);
 });
 
-test('manual permissions allow eligible writes in a Git worktree as Kimi does', { timeout: 30000, skip: process.platform === 'win32' }, async t => {
+test('manual permissions allow eligible writes in a Git worktree', { timeout: 30000, skip: process.platform === 'win32' }, async t => {
   const f = await fixture(); t.after(f.cleanup);
   execFileSync('git', ['init', '-q', f.cwd]);
   const result = await f.run(['--trust', '--json', '-p', 'SCENARIO deny']);
@@ -28,7 +28,7 @@ test('manual permissions allow eligible writes in a Git worktree as Kimi does', 
   assert.ok(!result.stdout.split('\n').filter(Boolean).map(JSON.parse).some(event => event.type === 'coderai.approval'));
 });
 
-test('manual permissions match Kimi default reads through a symlink outside the workspace', { timeout: 30000 }, async t => {
+test('manual permissions allow default reads through a symlink outside the workspace', { timeout: 30000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
   await writeFile(join(f.root, 'outside.txt'), 'private symlink content');
   await symlink(join(f.root, 'outside.txt'), join(f.cwd, 'outside-link.txt'));

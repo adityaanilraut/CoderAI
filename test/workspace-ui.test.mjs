@@ -70,7 +70,7 @@ test('footer keeps branch and explicit dirty/clean state beside model and contex
       assert.match(plain(lines), /git:feature\/.*(dirty|clean)/); assert.match(plain(lines), /Context 20%/);
     }
   }
-  footer.setState({ permission: 'yolo', planMode: true, swarmMode: true, towerMode: true, thinkingEffort: 'off', contextTokens: 20, maxContextTokens: 100 }, 'project', 'Example Model');
+  footer.setState({ permission: 'yolo', planMode: true, swarmMode: true, thinkingEffort: 'off', contextTokens: 20, maxContextTokens: 100 }, 'project', 'Example Model');
   footer.setGitStatus({ branch: 'long-feature-name', dirty: true });
   assert.match(plain(footer.render(50)), /git:.*dirty/);
   footer.setGitStatus(null); assert.doesNotMatch(plain(footer.render(50)), /git:/);

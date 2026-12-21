@@ -1,5 +1,5 @@
 import { inlineSkillActivations } from '../inline-skills.js';
-import { startSwarm, swarmTask, TOWER_TEARDOWN_PROMPT } from './modes.js';
+import { startSwarm, swarmTask } from './modes.js';
 import { ModelSetupRequired, type Runtime } from '../runtime.js';
 import { TerminalView } from './view.js';
 import { command, replay, help } from './commands.js';
@@ -679,8 +679,6 @@ export async function interactive(runtime: Runtime): Promise<void> {
           goalAction = () => session.createGoal({ objective: prompt, replace });
         }
         followGoal = true;
-      } else if (text === '/tower teardown') {
-        prompt = TOWER_TEARDOWN_PROMPT;
       } else if (swarmTask(text) !== undefined) {
         try {
           if (!await startSwarm(runtime, view, text, 'task')) return;

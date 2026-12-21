@@ -17,11 +17,9 @@ import type {
   ToolResultEventPayload,
 } from '#/agent/toolExecutor/toolExecutorEvents';
 import type { AgentStatusUpdatedEvent } from '#/agent/usage/usageEvents';
-import type { CapabilityChangedEvent } from '#/app/capability/capabilityEvents';
 import type { ConfigChangedEvent, ConfigWarningEvent } from '#/app/config/configEvents';
 import type { ModelCatalogChangedEvent } from '#/app/kosongConfig/discovery';
 import type { PluginChangedEvent } from '#/app/plugin/pluginEvents';
-import type { SessionCreatedEvent, SessionStatusChangedEvent, SessionWorkChangedEvent } from '#/app/sessionLegacy/sessionProtocol';
 import type { ProjectCreatedEvent, ProjectDeletedEvent, ProjectUpdatedEvent } from '#/app/project/projectProtocol';
 import type { CronFiredEvent } from '#/features/cron/cronOps';
 import type { HookResultEvent } from '#/features/externalHooks/agent/agentExternalHooksService';
@@ -42,17 +40,13 @@ export type AgentEvent =
   | WarningEvent
   | AgentStatusUpdatedEvent
   | SessionMetaUpdatedEvent
-  | SessionCreatedEvent
   | ProjectCreatedEvent
   | ProjectUpdatedEvent
   | ProjectDeletedEvent
-  | SessionWorkChangedEvent
-  | SessionStatusChangedEvent
   | ConfigChangedEvent
   | ConfigWarningEvent
   | ModelCatalogChangedEvent
   | PluginChangedEvent
-  | CapabilityChangedEvent
   | GoalUpdatedEvent
   | SkillActivatedEvent
   | PluginCommandActivatedEvent

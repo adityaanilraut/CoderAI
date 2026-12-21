@@ -1,13 +1,11 @@
 import { CoreErrors } from '#/_base/errors/codes';
-import type { KimiErrorPayload } from '#/_base/errors/serialize';
+import type { CoderaiErrorPayload } from '#/_base/errors/serialize';
 import { AgentLifecycleErrors } from '#/session/agentLifecycle/errors';
 import { AuthErrors } from '#/app/auth/errors';
 import { TaskErrors } from '#/agent/task/errors';
 import { ProtocolErrors } from '#/llm-adapter/protocol/errors';
 import { ConfigErrors } from '#/app/config/errors';
-import { CapabilityErrors } from '#/app/capability/errors';
 import { CronErrors } from '#/features/cron/errors';
-import { DebugErrors } from '#/debug/errors';
 import { EventErrors } from '#/app/event/errors';
 import { FileErrors } from '#/app/file/fileService';
 import { FsErrors } from '#/project/projectFs/internal/errors';
@@ -42,9 +40,7 @@ export { AuthErrors } from '#/app/auth/errors';
 export { TaskErrors } from '#/agent/task/errors';
 export { ProtocolErrors } from '#/llm-adapter/protocol/errors';
 export { ConfigErrors } from '#/app/config/errors';
-export { CapabilityErrors } from '#/app/capability/errors';
 export { CronErrors } from '#/features/cron/errors';
-export { DebugErrors } from '#/debug/errors';
 export { FileErrors } from '#/app/file/fileService';
 export { FsErrors } from '#/project/projectFs/internal/errors';
 export { FullCompactionErrors } from '#/agent/fullCompaction/errors';
@@ -76,9 +72,7 @@ export const ErrorCodes = {
   ...TaskErrors.codes,
   ...ProtocolErrors.codes,
   ...ConfigErrors.codes,
-  ...CapabilityErrors.codes,
   ...CronErrors.codes,
-  ...DebugErrors.codes,
   ...FileErrors.codes,
   ...FsErrors.codes,
   ...FullCompactionErrors.codes,
@@ -106,7 +100,7 @@ export const ErrorCodes = {
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
-export type KimiErrorCode =
+export type CoderaiErrorCode =
   | 'config.invalid'
   | 'config.persist_blocked'
   | 'session.not_found'
@@ -191,7 +185,6 @@ export type KimiErrorCode =
   | 'message.not_found'
   | 'plugin.not_found'
   | 'plugin.load_failed'
-  | 'plugin.catalog_changed'
   | 'request.invalid'
   | 'request.work_dir_required'
   | 'request.prompt_input_empty'
@@ -244,12 +237,12 @@ export type KimiErrorCode =
 
 export interface ErrorEvent {
   readonly type: 'error';
-  readonly code: KimiErrorCode;
+  readonly code: CoderaiErrorCode;
   readonly message: string;
   readonly name?: string;
   readonly details?: Record<string, unknown>;
   readonly retryable: boolean;
-  readonly cause?: KimiErrorPayload;
+  readonly cause?: CoderaiErrorPayload;
 }
 
 export interface WarningEvent {

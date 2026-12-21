@@ -44,7 +44,7 @@ import { emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@coderai/co
 import { IEventBus } from '#/app/event/eventBus';
 import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload, unwrapErrorCause } from "#/errors";
+import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toCoderaiErrorPayload, unwrapErrorCause } from "#/errors";
 import { AgentErrorEvent } from '#/agent/mcp/mcpEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
@@ -621,7 +621,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         throw error;
       }
       void this.dispatcher.dispatch(
-        new AgentErrorEvent({ ...toKimiErrorPayload(error), agentId: this.agent.agentId }),
+        new AgentErrorEvent({ ...toCoderaiErrorPayload(error), agentId: this.agent.agentId }),
       );
       throw error;
     } finally {
@@ -882,7 +882,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       };
       this.telemetry.track2('compaction_failed', properties);
       if (isLlmErrorMessage(error) && error.kind === 'auth') {
-        throw fromErrorPayload(toKimiErrorPayload(error));
+        throw fromErrorPayload(toCoderaiErrorPayload(error));
       }
       if (
         isError2(error) &&
@@ -1169,7 +1169,7 @@ function dropLeadingToolResults<T extends { readonly role: string }>(messages: r
   return messages.slice(start);
 }
 
-function usageTelemetry(usage: TokenUsage | null): CompactionTelemetryProperties {
+function usageTelemetry(usage: TokenUsage | null): Partial<CompactionTelemetryProperties> {
   if (usage === null) return {};
   return {
     input_tokens: inputTotal(usage),

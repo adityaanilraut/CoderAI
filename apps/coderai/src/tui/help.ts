@@ -1,7 +1,7 @@
 const groups = [
-  { title: 'CONVERSATIONS', commands: ['help', 'new', 'sessions', 'resume', 'import-sessions', 'import', 'title', 'fork', 'undo', 'find', 'quit'] },
+  { title: 'CONVERSATIONS', commands: ['help', 'new', 'sessions', 'resume', 'title', 'fork', 'undo', 'find', 'quit'] },
   { title: 'MODELS & SETTINGS', commands: ['model', 'secondary-model', 'subagent-model', 'settings', 'config', 'reload-tui', 'experiments', 'experimental', 'doctor', 'setup', 'provider', 'effort', 'permission', 'permissions', 'yolo', 'theme', 'editor', 'auto-title', 'reload', 'version'] },
-  { title: 'WORK & PLANNING', commands: ['plan', 'goal', 'todos', 'tasks', 'stop', 'output', 'queue', 'steer', 'btw', 'swarm', 'tower'] },
+  { title: 'WORK & PLANNING', commands: ['plan', 'goal', 'todos', 'tasks', 'stop', 'output', 'queue', 'steer', 'btw', 'swarm'] },
   { title: 'CONTEXT & FILES', commands: ['status', 'context', 'usage', 'compact', 'clear', 'diff', 'attach', 'add-dir', 'init', 'copy', 'export-md', 'export-debug'] },
   { title: 'EXTENSIONS', commands: ['skills', 'plugins', 'mcp', 'agents', 'hooks', 'cron'] },
 ];

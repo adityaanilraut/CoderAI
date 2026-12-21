@@ -5,7 +5,7 @@ import type {
   QuestionResult,
 } from '#/interaction';
 
-export type { KimiErrorPayload } from '#/errors';
+export type { CoderaiErrorPayload } from '#/errors';
 
 export type { Event, ToolResultEvent } from '@coderai/agent-core-v2/events';
 

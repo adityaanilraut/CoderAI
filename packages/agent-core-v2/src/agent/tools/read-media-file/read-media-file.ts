@@ -7,7 +7,7 @@ export const ReadMediaFileInputSchema = z.object({
   path: z
     .string()
     .describe(
-      'Path to an image, video, or audio file, or a kimi-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; ' +
+      'Path to an image, video, or audio file, or a coderai-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; ' +
         'a path outside the working directory must be absolute. ' +
         'Directories and text files are not supported.',
     ),

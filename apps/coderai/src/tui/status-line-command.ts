@@ -10,9 +10,9 @@
 
 import { spawn } from 'node:child_process';
 
-export const STATUS_LINE_COMMAND_TIMEOUT_MS = 300;
-export const STATUS_LINE_RERUN_INTERVAL_MS = 1_000;
-export const STATUS_LINE_MAX_CAPTURE_BYTES = 65_536;
+const STATUS_LINE_COMMAND_TIMEOUT_MS = 300;
+const STATUS_LINE_RERUN_INTERVAL_MS = 1_000;
+const STATUS_LINE_MAX_CAPTURE_BYTES = 65_536;
 
 export interface StatusLinePayload {
   model: string;

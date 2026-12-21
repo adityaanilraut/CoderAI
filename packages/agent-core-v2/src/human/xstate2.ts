@@ -2,7 +2,6 @@ import { createActor as createXStateActor } from 'xstate';
 import type { Actor, ActorOptions, AnyActorLogic } from 'xstate';
 
 import { isAbortError } from '@coderai/core/llm/protocol/errors';
-import { xstateInspectionCollector } from '#/xstateInspection';
 
 export * from 'xstate';
 
@@ -22,7 +21,6 @@ function createActorWithInspect<TLogic extends AnyActorLogic>(
   const actor = createXStateActor(logic, {
     ...options,
     inspect: (event) => {
-      xstateInspectionCollector.publish(event);
       if (typeof inspect === 'function') {
         inspect(event);
       } else {

@@ -1,5 +1,5 @@
 import { chatGPTRequest } from '@coderai/agent-core-v2/llm-adapter/provider/chatgpt-auth';
-import { fetchCustomRegistry, readCustomRegistrySource } from '@coderai/oauth';
+import { fetchCustomRegistry, readCustomRegistrySource } from '@coderai/agent-core-v2/llm-adapter/registry/custom-registry';
 import type { CoderaiHarness, ProviderConfig } from '@coderai/sdk';
 
 export type DiscoveredModel = { id: string; name?: string; context?: number; capabilities: string[] };
@@ -46,7 +46,7 @@ export async function discoverProviderModels(provider: ProviderConfig, signal?: 
   try { base = new URL(baseUrl); } catch { throw new Error('Invalid provider endpoint.'); }
   if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('Invalid provider endpoint.');
   if (provider.oauth) throw new Error('Use the managed provider refresh for this account.');
-  const standard: Record<string, string> = { openai: 'OPENAI_API_KEY', openai_responses: 'OPENAI_API_KEY', kimi: 'KIMI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', 'google-genai': 'GOOGLE_API_KEY' };
+  const standard: Record<string, string> = { openai: 'OPENAI_API_KEY', openai_responses: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY', 'google-genai': 'GOOGLE_API_KEY' };
   const source = record(provider.source);
   const registry = source['kind'] === 'apiJson';
   const envName = provider.apiKeyEnv || (registry ? '' : standard[provider.type]) || '';
@@ -137,7 +137,7 @@ export function contextTokens(value: string): number {
   return match ? Number(match[1]) * (match[2]?.toLowerCase() === 'k' ? 1000 : match[2]?.toLowerCase() === 'm' ? 1000000 : 1) : NaN;
 }
 
-export interface CatalogEntry {
+interface CatalogEntry {
   provider: string;
   models: DiscoveredModel[];
   error?: string;

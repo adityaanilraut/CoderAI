@@ -1,7 +1,6 @@
 import type { Runtime } from '../runtime.js';
 import type { TerminalView } from './view.js';
 
-export const TOWER_TEARDOWN_PROMPT = 'Tear down the tower: call TowerTeardown and report what it did. It refuses to destroy dirty worktrees unless forced.';
 export async function startSwarm(runtime: Runtime, view: TerminalView, command: string, trigger: 'manual' | 'task'): Promise<boolean> {
   const session = runtime.session!;
   const status = await session.getStatus();

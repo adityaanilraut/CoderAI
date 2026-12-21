@@ -15,13 +15,12 @@ export const BUILTIN_SKILLS: readonly SkillDefinition[] = [
 ];
 
 export function visibleBuiltinSkills(
-  productSkillsEnabled: boolean,
+  _productSkillsEnabled: boolean,
   flags?: IFlagService,
 ): readonly SkillDefinition[] {
-  const all = [...BUILTIN_SKILLS, ...getBuiltinSkillContributions()].filter((skill) => skill.productSpecific !== true);
-  const visible = productSkillsEnabled
-    ? all
-    : all.filter((skill) => skill.productSpecific !== true);
+  const visible = [...BUILTIN_SKILLS, ...getBuiltinSkillContributions()].filter(
+    (skill) => skill.productSpecific !== true,
+  );
   if (flags === undefined) return visible;
   return visible.filter(
     (skill) => skill.experimentalFlag === undefined || flags.enabled(skill.experimentalFlag),

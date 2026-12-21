@@ -12,16 +12,6 @@ export interface ModelCapability {
   readonly dynamically_loaded_tools?: boolean;
 }
 
-const MEDIA_CAPABILITY = {
-  image: 'image_in',
-  audio: 'audio_in',
-  video: 'video_in',
-} as const satisfies Record<MediaKind, keyof ModelCapability>;
-
-export function capabilityAccepts(capability: ModelCapability | undefined, kind: MediaKind): boolean {
-  return capability?.[MEDIA_CAPABILITY[kind]] === true;
-}
-
 export interface ModelThinkingMetadata {
   readonly supportEfforts?: readonly string[];
   readonly defaultEffort?: string;

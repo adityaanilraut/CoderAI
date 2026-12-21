@@ -1,52 +1,36 @@
 import { LifecycleScope } from '#/app/scopes';
-
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
 
-import { IOAuthService } from '#/app/auth/auth';
 import { AuthErrors } from '#/app/auth/errors';
-import { nonEmpty } from '#/llm-adapter/model/model-auth';
 import { IModelOAuthTokens } from '#/llm-adapter/model/model-oauth';
 import type { OAuthRef } from '#/llm-adapter/provider/provider';
 
+/**
+ * Legacy OAuth model token adapter. External account sign-in uses dedicated
+ * provider adapters (for example ChatGPT); generic OAuth refs are unsupported.
+ */
 export class ModelOAuthTokenAdapter implements IModelOAuthTokens {
   declare readonly _serviceBrand: undefined;
 
-  constructor(@IOAuthService private readonly oauth: IOAuthService) {}
-
-  async hasCachedAccessToken(provider: string, oauthRef: OAuthRef): Promise<boolean> {
-    try {
-      const token = await this.oauth.getCachedAccessToken(provider, oauthRef);
-      return nonEmpty(token) !== undefined;
-    } catch {
-      return false;
-    }
+  async hasCachedAccessToken(_provider: string, _oauthRef: OAuthRef): Promise<boolean> {
+    return false;
   }
 
   async getAccessToken(
     provider: string,
-    oauthRef: OAuthRef,
-    options?: { readonly force?: boolean },
+    _oauthRef: OAuthRef,
+    _options?: { readonly force?: boolean },
   ): Promise<string> {
-    const tokenProvider = this.oauth.resolveTokenProvider(provider, oauthRef);
-    if (tokenProvider === undefined) throw loginRequired(provider);
-    const token = await tokenProvider.getAccessToken(
-      options?.force === true ? { force: true } : undefined,
+    throw new Error2(
+      AuthErrors.codes.AUTH_LOGIN_REQUIRED,
+      `OAuth provider "${provider}" is not supported. Configure an API key or use Sign in with ChatGPT.`,
     );
-    if (token.trim().length === 0) throw loginRequired(provider);
-    return token;
   }
 }
 
-function loginRequired(providerKey: string): Error2 {
-  return new Error2(
-    AuthErrors.codes.AUTH_LOGIN_REQUIRED,
-    `OAuth provider "${providerKey}" requires login before it can be used.`,
-  );
-}
-
 registerScopedService(
-LifecycleScope.App,
+  LifecycleScope.App,
   IModelOAuthTokens,
   ModelOAuthTokenAdapter,
   ScopeActivation.OnScopeCreated,

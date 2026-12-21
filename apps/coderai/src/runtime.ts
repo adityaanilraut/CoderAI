@@ -11,8 +11,6 @@ import {
   type CoderaiHarness, type Session, type Event, type ApprovalHandler, type QuestionHandler, type GoalSnapshot,
 } from '@coderai/sdk';
 
-export { configureTextBuildWorkerRuntime } from '@coderai/sdk';
-
 export class ModelSetupRequired extends Error {}
 type PromptDispatch = 'resume-goal' | ((session: Session, promptId: string, signal: AbortSignal) => Promise<unknown>);
 export interface RuntimeOptions {
@@ -31,7 +29,7 @@ export interface RuntimeOptions {
   skillDirs?: string[];
   additionalDirs?: string[];
 }
-export function homePath(): string {
+function homePath(): string {
   return validateHome(process.env['CODERAI_HOME'] ?? join(homedir(), '.coderai'));
 }
 function canonicalPath(path: string): string {
@@ -44,28 +42,13 @@ function canonicalPath(path: string): string {
   }
 }
 function validateHome(path: string): string {
-  const home = canonicalPath(resolve(path));
-  for (const brand of ['.kimi', '.kimi-code']) {
-    const reserved = canonicalPath(join(homedir(), brand));
-    const child = relative(reserved, home);
-    if (child === '' || (!isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep))) {
-      throw new Error('CODERAI_HOME must be separate from existing Kimi data.');
-    }
-  }
-  return home;
+  return canonicalPath(resolve(path));
 }
-export function prepareEnvironment(home: string): void {
-  process.env['KIMI_CODE_HOME'] = home;
-  process.env['KIMI_CODE_TRUST_WORKSPACE'] = 'false';
-  for (const [key, value] of Object.entries(process.env)) {
-    if (key.startsWith('CODERAI_MODEL_') && value !== undefined) {
-      process.env[key.replace('CODERAI_', 'KIMI_')] = value;
-    }
-  }
-  // CoderAI's own model overrides default to an OpenAI-compatible API.
-  // Explicit provider selections (including upstream KIMI_MODEL_*) still win.
-  if (process.env['CODERAI_MODEL_NAME']?.trim() && !process.env['KIMI_MODEL_PROVIDER_TYPE']?.trim()) {
-    process.env['KIMI_MODEL_PROVIDER_TYPE'] = 'openai';
+function prepareEnvironment(home: string): void {
+  process.env['CODERAI_HOME'] = home;
+  process.env['CODERAI_TRUST_WORKSPACE'] = 'false';
+  if (process.env['CODERAI_MODEL_NAME']?.trim() && !process.env['CODERAI_MODEL_PROVIDER_TYPE']?.trim()) {
+    process.env['CODERAI_MODEL_PROVIDER_TYPE'] = 'openai';
   }
 }
 
@@ -83,7 +66,7 @@ export class Runtime {
     this.harness = createCoderaiHarness({ homeDir: home, configPath: join(home, 'config.toml'), identity, uiMode: options.interactive ? 'terminal' : 'print', skipUserMcp: !options.interactive, disabledTools: options.disabledTools, uiCapabilities: options.interactive ? ['update_panel', 'open_url'] : [], skillDirs: options.skillDirs?.map(path => resolve(options.cwd, path)), agentFiles: options.agentFiles?.map(path => resolve(options.cwd, path)) });
   }
   async validateModel(alias?: string): Promise<void> {
-    if (/^(true|1|yes|on)$/i.test(process.env['KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT']?.trim() ?? '')) throw new Error('Background retention is not supported in this host. Set KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT=false.');
+    if (/^(true|1|yes|on)$/i.test(process.env['CODERAI_BACKGROUND_KEEP_ALIVE_ON_EXIT']?.trim() ?? '')) throw new Error('Background retention is not supported in this host. Set CODERAI_BACKGROUND_KEEP_ALIVE_ON_EXIT=false.');
     let text: string | undefined;
     try {
       text = await readFile(this.harness.configPath, 'utf8');

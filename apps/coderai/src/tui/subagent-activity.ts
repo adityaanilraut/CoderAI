@@ -5,10 +5,10 @@ import { sanitizeTerminalText } from './sanitize.js';
 export const ACTIVITY_STEPS = 20;
 export const ACTIVITY_TEXT_LIMIT = 16_384;
 export const ACTIVITY_OUTPUT_LIMIT = 8_192;
-export interface AgentToolActivity {
+interface AgentToolActivity {
   id: string; name: string; args: string; status: string; output: string; progress: string;
 }
-export interface AgentStepActivity { step: number; text: string; thinking: string; tools: AgentToolActivity[] }
+interface AgentStepActivity { step: number; text: string; thinking: string; tools: AgentToolActivity[] }
 export interface AgentActivityRecord {
   agentId: string; name: string; parentToolCallId: string; parentAgentId: string; description?: string;
   background: boolean; swarmIndex?: number; model?: string; effort?: string; contextTokens?: number;

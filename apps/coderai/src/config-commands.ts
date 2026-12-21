@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -9,7 +10,7 @@ import { browseModelCatalog, refreshModelCatalog, unsavedModels } from './model-
 import { writeTerminalOutput } from './tui/sanitize.js';
 
 const execFileAsync = promisify(execFile);
-const providerTypes: readonly string[] = ['kimi', 'openai', 'openai_responses', 'anthropic', 'google-genai', 'vertexai', 'bedrock'];
+const providerTypes: readonly string[] = ['openai', 'openai_responses', 'anthropic', 'google-genai', 'vertexai', 'bedrock'];
 
 function validName(name: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name) || name.startsWith('__')) throw new Error(`Invalid configuration name: ${name}`);
@@ -30,9 +31,16 @@ export async function doctor(runtime: Runtime, output: (text: string) => void = 
   if (rgFound) output('File search (ripgrep): OK\n');
   else { failures++; failure('File search: ripgrep (rg) is unavailable on PATH.\n'); }
   const config = await runtime.harness.getConfig();
-  const search = config.services?.moonshotSearch;
-  const managed = Object.values(config.providers).some(provider => provider.type === 'kimi' && provider.oauth);
-  output(`Web search: ${search?.baseUrl?.trim() ? 'configured (custom endpoint)' : managed ? 'configured (managed OAuth)' : 'not configured; use /setup or CODERAI_SEARCH_BASE_URL / CODERAI_SEARCH_API_KEY'}\n`);
+  const search = config.services?.webSearch;
+  output(`Web search: ${search?.baseUrl?.trim() ? 'configured (custom endpoint)' : 'not configured; use /setup or CODERAI_SEARCH_BASE_URL / CODERAI_SEARCH_API_KEY'}\n`);
+  const legacyEnv = Object.keys(process.env).filter(key => key.startsWith('KIMI_') || key.startsWith('MOONSHOT_')).sort();
+  if (legacyEnv.length) {
+    failure(`Legacy environment variables ignored (rename to CODERAI_*): ${legacyEnv.join(', ')}\n`);
+  }
+  const rawConfig = await readFile(runtime.harness.configPath, 'utf8').catch(() => '');
+  if (/^\s*\[services\.moonshot_(?:search|fetch)\]/m.test(rawConfig)) {
+    failure('Legacy config section found: rename [services.moonshot_search]/[services.moonshot_fetch] to [services.web_search]/[services.web_fetch].\n');
+  }
   return failures ? 1 : 0;
 }
 

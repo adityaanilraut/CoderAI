@@ -11,11 +11,7 @@ import { fixture, cli, testRuntime } from './fixture.mjs';
 import { CompletionProvider } from '../apps/coderai/src/tui/completion.ts';
 import { QuestionDialog } from '../apps/coderai/src/tui/questions.ts';
 import { ChoiceDialog } from '../apps/coderai/src/tui/dialogs.ts';
-import { Markdown, setMermaidMode } from '../apps/coderai/src/tui/markdown.ts';
-import { markdownTheme, setTheme } from '../apps/coderai/src/tui/theme.ts';
-import { installCapabilityAndWait, capabilityText } from '../apps/coderai/src/plugin-operations.ts';
 import { inlineSkillActivations } from '../apps/coderai/src/inline-skills.ts';
-import { TuiAltScreen, VStack, ScrollView, Text } from '../packages/pi-tui/src/index.ts';
 import { visibleWidth, stripTerminalSequences } from '../packages/pi-tui/src/utils.ts';
 const dir = await mkdtemp(resolve('node_modules/.phase56-'));
 const entry = join(dir, 'features.mjs');
@@ -24,7 +20,6 @@ await build({
     export * from './packages/node-sdk/src/index.ts';
     export * from './apps/coderai/src/runtime.ts';
     export * from './apps/coderai/src/tui/commands.ts';
-    export { CapabilityService } from './packages/agent-core-v2/src/app/capability/capabilityService.ts';
   ` },
   outfile: entry, bundle: true, platform: 'node', format: 'esm', target: 'node24',
   tsconfigRaw: { compilerOptions: { experimentalDecorators: true } },
@@ -35,7 +30,6 @@ after(() => rm(dir, { recursive: true, force: true }));
 
 const plain = (component, width = 80) => component.render(width).map(stripTerminalSequences).join('\n');
 async function runtimeFixture(t) {
-  api.configureTextBuildWorkerRuntime(resolve('dist/text-build-worker.mjs'));
   const f = await fixture(); t.after(f.cleanup);
   const runtime = new api.Runtime({ home: f.home, cwd: f.cwd, trust: true, interactive: true }); t.after(() => runtime.close());
   await runtime.harness.setConfig({ providers: { local: { type: 'openai', baseUrl: f.env.CODERAI_MODEL_BASE_URL, apiKey: 'test' } }, models: { local: { provider: 'local', model: 'fixture-model', maxContextSize: 131072 } }, defaultModel: 'local', watch: { enabled: false }, database: { search: false } });
@@ -110,7 +104,7 @@ test('missing and oversize backups reject file rollback before withdrawing promp
 test('plugin CLI persists enablement, exposes information and MCP toggles, and skills list uses the workspace catalog without a model', { timeout: 30000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
   const plugin = join(f.root, 'plugin'); await mkdir(join(plugin, 'skills', 'review'), { recursive: true });
-  await writeFile(join(plugin, 'kimi.plugin.json'), JSON.stringify({ name: 'phase5-plugin', version: '1.0.0', description: 'Plugin fixture', skills: ['./skills'], mcpServers: { demo: { command: 'not-started', enabled: false } } }));
+  await writeFile(join(plugin, 'coderai.plugin.json'), JSON.stringify({ name: 'phase5-plugin', version: '1.0.0', description: 'Plugin fixture', skills: ['./skills'], mcpServers: { demo: { command: 'not-started', enabled: false } } }));
   await writeFile(join(plugin, 'skills', 'review', 'SKILL.md'), '---\nname: review\ndescription: Review files\n---\nReview the input.\n');
   let result = await f.run(['plugins', 'install', plugin]); assert.equal(result.code, 0, result.stderr);
   result = await f.run(['plugins', 'info', 'phase5-plugin']); assert.equal(result.code, 0, result.stderr); assert.match(result.stdout, /demo/);
@@ -119,7 +113,6 @@ test('plugin CLI persists enablement, exposes information and MCP toggles, and s
   assert.equal((await f.run(['plugins', 'enable', 'phase5-plugin'])).code, 0);
   assert.equal((await f.run(['plugins', 'mcp', 'enable', 'phase5-plugin', 'demo'])).code, 0);
   assert.equal((await f.run(['plugins', 'mcp', 'disable', 'phase5-plugin', 'demo'])).code, 0);
-  result = await f.run(['plugins', 'capabilities', 'list']); assert.equal(result.code, 0, result.stderr); assert.match(result.stdout, /kimi-/);
   // Skill discovery remains useful before configuring any provider.
   for (const key of Object.keys(f.env)) if (key.startsWith('CODERAI_MODEL')) delete f.env[key];
   result = await f.run(['--trust', 'skills', 'list']); assert.equal(result.code, 0, result.stderr); assert.match(result.stdout, /review/);
@@ -144,24 +137,9 @@ test('engine-backed mentions rank files and directories; inline skills preserve 
   const skills = await provider.getSuggestions([line], 0, col, options);
   assert.equal(skills.items[0].value, 'skill:review');
   assert.equal(provider.applyCompletion([line], 0, col, skills.items[0], skills.prefix).lines[0], 'review /skill:review  and keep this');
-  const commands = await provider.getSuggestions(['/plugins '], 0, 9, options); assert.ok(commands.items.some(item => item.value === 'capabilities'));
+  const commands = await provider.getSuggestions(['/plugins '], 0, 9, options); assert.ok(commands.items.some(item => item.value === 'list'));
   const map = new Map([['review', 'review'], ['skill:check', 'check']]);
   assert.deepEqual(inlineSkillActivations('Please /skill:review /review /skill:check /tmp/file https://example.test', map), [{ name: 'review' }, { name: 'check' }]);
-});
-
-test('Mermaid respects live preferences, completion state, themes, resizing and source fallback', async () => {
-  const markdown = new Markdown('Before\n\n```mermaid\nflowchart LR\n A[Alpha] --> B[Beta]\n```\n\nAfter', 1, 0, markdownTheme);
-  setMermaidMode('final'); assert.match(plain(markdown), /┌|╭/); assert.match(plain(markdown), /Alpha/); assert.match(plain(markdown), /After/);
-  markdown.setTransient(true); assert.match(plain(markdown), /flowchart LR/);
-  markdown.setTransient(false); assert.doesNotMatch(plain(markdown), /flowchart LR/);
-  setMermaidMode('off'); assert.match(plain(markdown), /flowchart LR/); setMermaidMode('final');
-  assert.match(plain(markdown, 12), /mermaid/);
-  for (const theme of ['light', 'dark']) {
-    await setTheme(theme);
-    for (const width of [1, 12, 40, 100]) assert.ok(markdown.render(width).every(line => visibleWidth(line) <= width));
-  }
-  const invalid = new Markdown('```mermaid\narchitecture-beta\n title Unsupported\n```', 0, 0, markdownTheme);
-  assert.match(plain(invalid), /architecture-beta diagrams|could not draw/); assert.match(plain(invalid), /Unsupported/);
 });
 
 test('questions retain multi-selection, Other drafts, wrapped bodies and prior answers during back navigation', () => {
@@ -265,31 +243,6 @@ test('real PTY: batched question back-navigation preserves prior answers and wra
   assert.ok(f.requests.some(request => JSON.stringify(request.messages).includes('Beta') && JSON.stringify(request.messages).includes('Two')));
 });
 
-test('real PTY: fullscreen search, wheel scrolling, links, resize and cancellation restore the terminal', { timeout: 40000 }, async t => {
-  const f = await fixture(); t.after(f.cleanup);
-  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\ntheme = "light"\nauto_session_title = false\n');
-  const result = await terminal(f, [
-    { wait: 'Trust ', send: 'yes\r' }, { wait: 'Idle', send: 'SCENARIO phase6-mermaid\r' },
-    { wait: 'Transcript scroll marker', send: '\x1b[5~' },
-    { wait: 'Jump to bottom', send: '/' },
-    { wait: 'Find in transcript', send: 'Alpha' },
-    { wait: '1/1', send: '\r' },
-    { wait: '', send: '\x1b' },
-    { wait: '', resize: { columns: 52, rows: 18 }, send: '\x1b[<64;10;3M\x1b[<65;10;3M' },
-    { wait: '', send: '\x1b[1;5F' },
-    { wait: '', send: '/find no-such-line\r' },
-    { wait: 'No matches', send: '\x1b' },
-    { wait: '', send: '/new\r' },
-    { wait: 'New session', send: '/quit\r' },
-  ], { columns: 90, rows: 26 });
-  assert.equal(result.code, 0, result.output); assert.ok(result.terminalRestored);
-  const raw = Buffer.from(result.raw, 'base64').toString();
-  assert.match(raw, /\x1b\[\?1049h/); assert.match(raw, /\x1b\[\?1049l/);
-  assert.match(raw, /\x1b\[\?1006h/); assert.match(raw, /\x1b\[\?1006l/);
-  assert.match(raw, /https:\/\/example.test\/coderai/);
-  assert.doesNotMatch(result.output, /This version uses the regular layout/);
-});
-
 test('binary snapshots restore exact bytes; expired turns require prompt-only undo', async t => {
   const { f, session, run } = await runtimeFixture(t);
   const bytes = Buffer.from([0, 255, 254, 12, 13]); await writeFile(join(f.cwd, 'input.txt'), bytes);
@@ -302,70 +255,19 @@ test('binary snapshots restore exact bytes; expired turns require prompt-only un
   await session.undoHistory(6); await assert.rejects(session.turnChanges(), /No such turn/);
 });
 
-test('fullscreen host search entry preserves focus and links dispatch through the terminal mouse path', () => {
-  const writes = [], opened = []; let input;
-  const terminal = { columns: 60, rows: 12, kittyProtocolActive: false,
-    start: onInput => { input = onInput; }, stop() {}, drainInput: async () => {}, write: text => writes.push(text),
-    hideCursor() {}, showCursor() {}, clearLine() {}, clearFromCursor() {}, clearScreen() {}, moveBy() {}, setTitle() {}, setProgress() {},
-  };
-  const tui = new TuiAltScreen(terminal, false, undefined, { openUrl: url => opened.push(url) });
-  const document = new Text('\x1b]8;;https://example.test/link\x07Clickable link\x1b]8;;\x07', 0, 0);
-  const focus = { focused: false, render: () => ['draft preserved'], invalidate() {}, handleInput() {} };
-  const root = new VStack([{ component: new ScrollView(document, { primary: true, follow: 'end' }), basis: 0, grow: 1 }, focus]);
-  tui.setLayoutRoot(root); tui.setFocus(focus); tui.start();
-  try {
-    tui.renderNow(true);
-    input('\x1b[<0;3;1M'); input('\x1b[<0;3;1m');
-    assert.deepEqual(opened, ['https://example.test/link']);
-    input('\x06'); assert.equal(tui.hasOverlay(), true); assert.equal(focus.focused, false);
-    tui.openTranscriptSearch('\x1b[1mClickable\x1b[0m\tlink');
-    tui.renderNow();
-    assert.match(writes.join(''), /1\/1/);
-    assert.match(writes.join(''), /Clickable link/);
-    input('\x1b'); assert.equal(tui.hasOverlay(), false); assert.equal(focus.focused, true);
-    assert.equal(focus.render()[0], 'draft preserved');
-    const dialog = { ...focus, focused: false };
-    const overlay = tui.showOverlay(dialog);
-    input('\x06');
-    assert.equal(tui.getFocusedComponent(), dialog);
-    overlay.hide();
-  } finally { tui.stop(); }
-});
-
-test('capability installs follow the engine background state machine without duplicate starts and report failures', async () => {
-  let installed = false, starts = 0, fail = false;
-  const service = new api.CapabilityService({}, {}, {}, {}, { warn() {} }, {}, [{
-    id: 'kimi-cu', displayName: 'Test capability', description: 'Controlled installer', supported: true,
-    detect: async () => ({ steps: [{ id: 'runtime', state: installed ? 'ok' : 'missing' }] }),
-    install: async report => { starts++; report('runtime', 50); await new Promise(resolve => setTimeout(resolve, 20)); if (fail) throw new Error('Installer failed for test'); installed = true; },
-  }]);
-  const progress = [];
-  const initial = await service.installCapability('kimi-cu'); assert.equal(initial.install.running, true);
-  const result = await installCapabilityAndWait(service, 'kimi-cu', { onProgress: status => progress.push(status.install.step) });
-  assert.equal(result.state, 'ready'); assert.equal(starts, 1); assert.ok(progress.includes('runtime'));
-  fail = true;
-  await assert.rejects(installCapabilityAndWait(service, 'kimi-cu'), /Installer failed/);
-  assert.match(capabilityText(await service.getCapability('kimi-cu')), /Install failed: Installer failed/);
-  const abort = new AbortController(); abort.abort();
-  await assert.rejects(installCapabilityAndWait(service, 'kimi-cu', { signal: abort.signal }), { name: 'AbortError' });
-  assert.equal(starts, 2); service.dispose();
-});
-
 test('real PTY: plugin panel handles an empty install set, fuzzy actions and cancellation', { timeout: 30000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
   const result = await terminal(f, [
     { wait: 'Trust ', send: 'yes\r' }, { wait: 'Idle', send: '/plugins\r' },
-    { wait: 'No plugins installed.', send: 'cpb\r' },
-    { wait: 'Capability readiness', send: '\x1b' },
-    { wait: 'Plugins', send: '\x1b' },
+    { wait: 'No plugins installed.', send: '\x1b' },
     { wait: 'Idle', send: '/quit\r' },
   ]);
   assert.equal(result.code, 0, result.output); assert.ok(result.terminalRestored);
 });
 
-test('real PTY: fullscreen keeps /btw responsive during main work and resumes streaming after a session switch', { timeout: 40000 }, async t => {
+test('real PTY: keeps /btw responsive during main work and resumes streaming after a session switch', { timeout: 40000 }, async t => {
   const f = await fixture(); t.after(f.cleanup);
-  await writeFile(join(f.home, 'tui.toml'), 'tui_mode = "fullscreen"\nauto_session_title = false\n[notifications]\nenabled = true\nnotification_condition = "always"\n');
+  await writeFile(join(f.home, 'tui.toml'), 'auto_session_title = false\n[notifications]\nenabled = true\nnotification_condition = "always"\n');
   const result = await terminal(f, [
     { wait: 'Trust ', send: 'yes\r' }, { wait: 'Idle', send: 'SCENARIO wait\r' },
     { wait: 'Working', send: '/btw side question\r' },

@@ -10,10 +10,10 @@ export const WireErrors = {
   },
   info: {
     'wire.version_too_low': {
-      title: 'Kimi Code upgrade required',
+      title: 'CoderAI upgrade required',
       retryable: false,
       public: true,
-      action: 'Upgrade Kimi Code to the latest version to read this session.',
+      action: 'Upgrade CoderAI to the latest version to read this session.',
     },
     'wire.unknown_record': {
       title: 'Unknown wire record',

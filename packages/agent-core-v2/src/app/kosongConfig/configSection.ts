@@ -30,7 +30,7 @@ export const PROVIDERS_SECTION = 'providers';
 
 export const DEFAULT_PROVIDER_SECTION = 'defaultProvider';
 
-export const ENV_MODEL_PROVIDER_KEY = '__kimi_env__';
+export const ENV_MODEL_PROVIDER_KEY = '__coderai_env__';
 
 export const ProviderTypeSchema = z.string();
 
@@ -49,7 +49,6 @@ export const ProviderConfigSchema = z.object({
 
   baseUrl: z.string().optional(),
   searchUrl: z.string().optional(),
-  feedbackUrl: z.string().optional(),
   customHeaders: StringRecordSchema.optional(),
   defaultModel: z.string().optional(),
 
@@ -75,9 +74,9 @@ type _AssertProvidersSection = AssertExact<
 
 export const providersEnvBindings = envBindings(ProvidersSectionSchema, {
   [ENV_MODEL_PROVIDER_KEY]: envBindings(ProviderConfigSchema, {
-    apiKey: 'KIMI_MODEL_API_KEY',
-    type: 'KIMI_MODEL_PROVIDER_TYPE',
-    baseUrl: 'KIMI_MODEL_BASE_URL',
+    apiKey: 'CODERAI_MODEL_API_KEY',
+    type: 'CODERAI_MODEL_PROVIDER_TYPE',
+    baseUrl: 'CODERAI_MODEL_BASE_URL',
   }),
 });
 
@@ -148,7 +147,6 @@ const PROVIDER_CREDENTIAL_FIELDS = [
   'oauth',
   'apiKeyEnv',
   'searchUrl',
-  'feedbackUrl',
 ] as const;
 
 registerConfigSection(PROVIDERS_SECTION, ProvidersSectionSchema, {
@@ -351,7 +349,7 @@ type _AssertThinkingConfig = AssertExact<
 >;
 
 export const thinkingEnvBindings = envBindings(ThinkingConfigSchema, {
-  forcedEffort: 'KIMI_MODEL_THINKING_EFFORT',
+  forcedEffort: 'CODERAI_MODEL_THINKING_EFFORT',
 });
 
 export const stripThinkingEnv: ConfigStripEnv<ThinkingConfig> = (value) => {

@@ -2,7 +2,7 @@ import type { PromptPredictionCancelReason } from '@coderai/agent-core-v2/featur
 import type { SwarmModeTrigger } from '@coderai/agent-core-v2/features/swarm/agent/swarm';
 
 import type { AgentContextData } from '#/context';
-import { ErrorCodes, KimiError, type KimiErrorCode } from '#/errors';
+import { ErrorCodes, CoderaiError, type CoderaiErrorCode } from '#/errors';
 
 import {
   type ApprovalHandler,
@@ -18,8 +18,6 @@ import type {
   AgentCommandInfo,
   AgentEnvironmentBinding,
   BackgroundTaskInfo,
-  CapabilityInstallOptions,
-  CapabilityStatus,
   CompactOptions,
   CreateGoalInput,
   EditGoalObjectiveInput,
@@ -73,29 +71,10 @@ export interface PromptSubmissionOptions {
 }
 
 /**
- * The capability surface (built-in product capabilities: kimi-cu,
- * kimi-webbridge) exists only on the v2 engine — v1 has no capability
+ * The capability surface exists only on the v2 engine.
  * domain. Feature-detect structurally so a Session backed by v1 fails with
  * a clear message instead of a confusing missing-method error.
  */
-interface CapabilityRpcSurface {
-  listCapabilities(): Promise<readonly CapabilityStatus[]>;
-  getCapability(id: string): Promise<CapabilityStatus>;
-  installCapability(id: string, options?: CapabilityInstallOptions): Promise<CapabilityStatus>;
-}
-
-export function capabilityRpc(rpc: SDKRpcClientBase): CapabilityRpcSurface {
-  const candidate = rpc as Partial<CapabilityRpcSurface>;
-  if (
-    typeof candidate.listCapabilities !== 'function' ||
-    typeof candidate.getCapability !== 'function' ||
-    typeof candidate.installCapability !== 'function'
-  ) {
-    throw new TypeError('The capability surface is unavailable on this engine (requires v2).');
-  }
-  return candidate as CapabilityRpcSurface;
-}
-
 export class Session {
   readonly id: string;
   readonly workDir: string;
@@ -384,7 +363,7 @@ export class Session {
   async setPermission(mode: PermissionMode): Promise<void> {
     this.ensureOpen();
     if (!isPermissionMode(mode)) {
-      throw new KimiError(
+      throw new CoderaiError(
         ErrorCodes.SESSION_PERMISSION_MODE_INVALID,
         'Session permission mode must be yolo, manual, or auto',
       );
@@ -396,7 +375,7 @@ export class Session {
   async updateMetadata(patch: JsonObject): Promise<void> {
     this.ensureOpen();
     if (Object.hasOwn(patch, 'goal')) {
-      throw new KimiError(
+      throw new CoderaiError(
         ErrorCodes.GOAL_METADATA_RESERVED,
         'Session metadata key "goal" is reserved for the goal lifecycle',
       );
@@ -419,7 +398,7 @@ export class Session {
   async setPlanMode(enabled: boolean): Promise<void> {
     this.ensureOpen();
     if (typeof enabled !== 'boolean') {
-      throw new KimiError(
+      throw new CoderaiError(
         ErrorCodes.SESSION_PLAN_MODE_INVALID,
         'Session plan mode must be a boolean',
       );
@@ -430,7 +409,7 @@ export class Session {
   async setSwarmMode(enabled: boolean, trigger: SwarmModeTrigger): Promise<void> {
     this.ensureOpen();
     if (typeof enabled !== 'boolean') {
-      throw new KimiError(
+      throw new CoderaiError(
         ErrorCodes.REQUEST_INVALID,
         'Session swarm mode must be a boolean',
       );
@@ -440,28 +419,6 @@ export class Session {
     } else {
       await this.rpc.setSwarmMode({ sessionId: this.id, enabled: false });
     }
-  }
-
-  async setTowerMode(enabled: boolean, base?: string): Promise<void> {
-    this.ensureOpen();
-    if (typeof enabled !== 'boolean') {
-      throw new KimiError(
-        ErrorCodes.REQUEST_INVALID,
-        'Session tower mode must be a boolean',
-      );
-    }
-    if (base !== undefined && typeof base !== 'string') {
-      throw new KimiError(
-        ErrorCodes.REQUEST_INVALID,
-        'Session tower mode base must be a string',
-      );
-    }
-    await this.rpc.setTowerMode({ sessionId: this.id, enabled, base });
-  }
-
-  async getTowerStatus(): Promise<string> {
-    this.ensureOpen();
-    return this.rpc.getTowerStatus({ sessionId: this.id });
   }
 
   async getPlan(): Promise<SessionPlan> {
@@ -653,7 +610,7 @@ export class Session {
 
   /**
    * Block until every still-running background task (across all agents in this
-   * session) reaches a terminal state. Used by `kimi -p` after the main agent's
+   * session) reaches a terminal state. Used by `coderai -p` after the main agent's
    * turn finishes when the resolved print background mode is `'drain'`
    * (`print_background_mode = "drain"`, or the legacy `keep_alive_on_exit = true`
    * fallback), so background subagents get a chance to complete before the process
@@ -667,7 +624,7 @@ export class Session {
   }
 
   /**
-   * Used by `kimi -p` after the main agent's turn ends with `reason ===
+   * Used by `coderai -p` after the main agent's turn ends with `reason ===
    * 'completed'`. Returns `'finish'` when the run may exit, or `'continue'` when
    * the caller must keep the session alive so a background-task completion can
    * steer the main agent into a new turn. Returns `'timeout'` when work was
@@ -714,7 +671,7 @@ export class Session {
 
   /**
    * Enumerate the cron tasks scheduled in this session. Hosts running a
-   * bounded session lifetime (e.g. `kimi -p`) poll this to decide whether
+   * bounded session lifetime (e.g. `coderai -p`) poll this to decide whether
    * pending scheduled work still needs the process alive.
    */
   async deleteCronTask(id: string): Promise<boolean> {
@@ -781,27 +738,6 @@ export class Session {
     await this.rpc.setPluginEnabled(id, enabled);
   }
 
-  /** Built-in capabilities with layered readiness (v2 engine only). */
-  async listCapabilities(): Promise<readonly CapabilityStatus[]> {
-    this.ensureOpen();
-    return capabilityRpc(this.rpc).listCapabilities();
-  }
-
-  /** One capability's layered readiness + live install progress. */
-  async getCapability(id: string): Promise<CapabilityStatus> {
-    this.ensureOpen();
-    return capabilityRpc(this.rpc).getCapability(id);
-  }
-
-  /**
-   * Start an idempotent capability install (binary runtime + wiring) in the
-   * background; poll `getCapability` for progress.
-   */
-  async installCapability(id: string, options?: CapabilityInstallOptions): Promise<CapabilityStatus> {
-    this.ensureOpen();
-    return capabilityRpc(this.rpc).installCapability(id, options);
-  }
-
   async setPluginMcpServerEnabled(
     id: string,
     server: string,
@@ -856,7 +792,7 @@ export class Session {
     const normalizedPluginId = pluginId.trim();
     const normalizedCommandName = commandName.trim();
     if (normalizedPluginId.length === 0 || normalizedCommandName.length === 0) {
-      throw new KimiError(
+      throw new CoderaiError(
         ErrorCodes.REQUEST_INVALID,
         'Plugin id and command name cannot be empty',
       );
@@ -882,7 +818,7 @@ export class Session {
     this.ensureOpen();
     const commandName = name.trim();
     if (commandName.length === 0) {
-      throw new KimiError(ErrorCodes.REQUEST_INVALID, 'Command name cannot be empty');
+      throw new CoderaiError(ErrorCodes.REQUEST_INVALID, 'Command name cannot be empty');
     }
     await this.rpc.runCommand({
       sessionId: this.id,
@@ -919,13 +855,13 @@ export class Session {
 
   private ensureOpen(): void {
     if (this.isClosed) {
-      throw new KimiError(ErrorCodes.SESSION_CLOSED, 'Session is closed');
+      throw new CoderaiError(ErrorCodes.SESSION_CLOSED, 'Session is closed');
     }
   }
 
   private requireSummary(): SessionSummary {
     if (this.summary === undefined) {
-      throw new KimiError(ErrorCodes.SESSION_STATE_INVALID, 'Session summary is unavailable');
+      throw new CoderaiError(ErrorCodes.SESSION_STATE_INVALID, 'Session summary is unavailable');
     }
     return this.summary;
   }
@@ -934,20 +870,20 @@ export class Session {
 function normalizePromptInput(input: string | PromptInput): PromptInput {
   if (typeof input === 'string') {
     if (input.trim().length === 0) {
-      throw new KimiError(ErrorCodes.REQUEST_PROMPT_INPUT_EMPTY, 'Prompt input cannot be empty');
+      throw new CoderaiError(ErrorCodes.REQUEST_PROMPT_INPUT_EMPTY, 'Prompt input cannot be empty');
     }
     return [{ type: 'text', text: input }];
   }
 
   if (input.length === 0) {
-    throw new KimiError(ErrorCodes.REQUEST_PROMPT_INPUT_EMPTY, 'Prompt input cannot be empty');
+    throw new CoderaiError(ErrorCodes.REQUEST_PROMPT_INPUT_EMPTY, 'Prompt input cannot be empty');
   }
 
   for (const part of input) {
     switch (part.type) {
       case 'text':
         if (part.text.trim().length === 0) {
-          throw new KimiError(
+          throw new CoderaiError(
             ErrorCodes.REQUEST_PROMPT_INPUT_EMPTY,
             'Prompt input cannot contain empty text parts',
           );
@@ -955,7 +891,7 @@ function normalizePromptInput(input: string | PromptInput): PromptInput {
         break;
       case 'image_url':
         if (part.imageUrl.url.trim().length === 0) {
-          throw new KimiError(
+          throw new CoderaiError(
             ErrorCodes.REQUEST_PROMPT_INPUT_EMPTY,
             'Prompt input cannot contain empty image URLs',
           );
@@ -963,7 +899,7 @@ function normalizePromptInput(input: string | PromptInput): PromptInput {
         break;
       case 'audio_url':
         if (part.audioUrl.url.trim().length === 0) {
-          throw new KimiError(
+          throw new CoderaiError(
             ErrorCodes.REQUEST_PROMPT_INPUT_EMPTY,
             'Prompt input cannot contain empty audio URLs',
           );
@@ -971,7 +907,7 @@ function normalizePromptInput(input: string | PromptInput): PromptInput {
         break;
       case 'video_url':
         if (part.videoUrl.url.trim().length === 0) {
-          throw new KimiError(
+          throw new CoderaiError(
             ErrorCodes.REQUEST_PROMPT_INPUT_EMPTY,
             'Prompt input cannot contain empty video URLs',
           );
@@ -985,11 +921,11 @@ function normalizePromptInput(input: string | PromptInput): PromptInput {
 function normalizeRequiredString(
   value: string,
   message: string,
-  code: KimiErrorCode,
+  code: CoderaiErrorCode,
 ): string {
   const normalized = value.trim();
   if (normalized.length === 0) {
-    throw new KimiError(code, message);
+    throw new CoderaiError(code, message);
   }
   return normalized;
 }

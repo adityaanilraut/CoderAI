@@ -8,10 +8,8 @@ import { engineBundlePlugins } from '../scripts/bundle-options.mjs';
 import { fixture } from './fixture.mjs';
 import { loadTuiConfig, saveTuiConfig, saveAutoSessionTitle } from '../apps/coderai/src/tui/config.ts';
 import { ExperimentsDialog, showExperiments } from '../apps/coderai/src/tui/experiments.ts';
-import { startSwarm, TOWER_TEARDOWN_PROMPT } from '../apps/coderai/src/tui/modes.ts';
+import { startSwarm } from '../apps/coderai/src/tui/modes.ts';
 import { UpdatesPanel } from '../apps/coderai/src/tui/updates.ts';
-import { Markdown, setRenderLatex } from '../apps/coderai/src/tui/markdown.ts';
-import { markdownTheme } from '../apps/coderai/src/tui/theme.ts';
 import { runStatusLineCommand } from '../apps/coderai/src/tui/status-line-command.ts';
 import { headless } from '../apps/coderai/src/headless.ts';
 import { visibleWidth, stripTerminalSequences } from '../packages/pi-tui/src/utils.ts';
@@ -29,7 +27,6 @@ await build({
   plugins: engineBundlePlugins(),
 });
 const api = await import(entry);
-api.configureTextBuildWorkerRuntime(resolve('dist/text-build-worker.mjs'));
 after(() => rm(dir, { recursive: true, force: true }));
 
 const event = (type, data = {}) => ({ type, agentId: 'main', sessionId: 's', ...data });
@@ -37,9 +34,9 @@ const plain = component => component.render(90).map(stripTerminalSequences).join
 async function temp(t) { const home = await mkdtemp(join(tmpdir(), 'coderai-phase4-')); t.after(() => rm(home, { recursive: true, force: true })); return home; }
 function commandHost(choices = []) {
   const calls = [], messages = [];
-  const status = { permission: 'manual', swarmMode: false, towerMode: false };
+  const status = { permission: 'manual', swarmMode: false };
   const config = { providers: {}, models: { one: { provider: 'p', model: 'model' }, two: { provider: 'p', model: 'other' } }, secondaryModel: { models: { one: 'first' }, defaultModel: 'one' } };
-  const session = { id: 's', getStatus: async () => ({ ...status }), setPermission: async mode => { status.permission = mode; calls.push(['permission', mode]); }, setSwarmMode: async (...args) => { status.swarmMode = args[0]; calls.push(['swarm', ...args]); }, setTowerMode: async (...args) => { status.towerMode = args[0]; calls.push(['tower', ...args]); } };
+  const session = { id: 's', getStatus: async () => ({ ...status }), setPermission: async mode => { status.permission = mode; calls.push(['permission', mode]); }, setSwarmMode: async (...args) => { status.swarmMode = args[0]; calls.push(['swarm', ...args]); } };
   const runtime = { session, validateModel: async alias => calls.push(['validate', alias]), harness: { getConfig: async () => config, setConfig: async patch => calls.push(['config', patch]) } };
   const view = { choose: async () => choices.shift() ?? '', chooseSearchable: async () => choices.shift() ?? '', message: text => messages.push(text), notice: text => messages.push(text), editor: { setText: text => calls.push(['draft', text]) } };
   return { runtime, view, status, config, calls, messages };
@@ -49,8 +46,8 @@ test('TUI preferences round-trip settings, merge concurrent saves and preserve u
   const home = await temp(t);
   await writeFile(join(home, 'tui.toml'), 'future = "preserved"\nauto_session_title = false\n[editor]\nfuture = 1\n');
   await Promise.all([
-    saveTuiConfig(home, { theme: 'light', tui_mode: 'fullscreen', render_latex: false, disable_paste_burst: true }),
-    saveTuiConfig(home, { editor: { command: 'vim -f' }, notifications: { enabled: false, notification_condition: 'always' }, markdown: { mermaid: 'off' }, status_line: { items: ['cwd', 'model'], command: 'echo custom' } }),
+    saveTuiConfig(home, { theme: 'light', tui_mode: 'fullscreen', disable_paste_burst: true }),
+    saveTuiConfig(home, { editor: { command: 'vim -f' }, notifications: { enabled: false, notification_condition: 'always' }, status_line: { items: ['cwd', 'model'], command: 'echo custom' } }),
     saveAutoSessionTitle(home, true),
   ]);
   assert.deepEqual(await loadTuiConfig(home), {
@@ -58,8 +55,8 @@ test('TUI preferences round-trip settings, merge concurrent saves and preserve u
     copyOnSelect: true,
     transcript: { toolCallDensity: 'balanced', thinking: 'grouped' },
     completion: { showHidden: false, followGitignore: true },
-    theme: 'light', tuiMode: 'fullscreen', renderLatex: false, disablePasteBurst: true, autoSessionTitle: true,
-    editorCommand: 'vim -f', notifications: { enabled: false, condition: 'always' }, markdown: { mermaid: 'off' },
+    theme: 'light', tuiMode: 'fullscreen', disablePasteBurst: true, autoSessionTitle: true,
+    editorCommand: 'vim -f', notifications: { enabled: false, condition: 'always' },
     statusLine: { items: ['cwd', 'model'], command: 'echo custom' },
   });
   assert.match(await readFile(join(home, 'tui.toml'), 'utf8'), /future = "preserved"/);
@@ -72,9 +69,9 @@ test('unknown preference values warn and legacy theme migrates without competing
   const home = await temp(t), warnings = [];
   await writeFile(join(home, 'theme'), 'light\n');
   assert.equal((await loadTuiConfig(home)).theme, 'light');
-  await saveTuiConfig(home, { theme: 'dark', tui_mode: 'bad', markdown: { mermaid: 'bad' }, status_line: { items: ['model', 'unknown', 'model'] } });
+  await saveTuiConfig(home, { theme: 'dark', tui_mode: 'bad', status_line: { items: ['model', 'unknown', 'model'] } });
   const config = await loadTuiConfig(home, message => warnings.push(message));
-  assert.equal(config.theme, 'dark'); assert.equal(config.tuiMode, 'regular'); assert.deepEqual(config.statusLine.items, ['model']); assert.equal(warnings.length, 3);
+  assert.equal(config.theme, 'dark'); assert.equal(config.tuiMode, 'regular'); assert.deepEqual(config.statusLine.items, ['model']); assert.equal(warnings.length, 2);
 });
 
 test('experiments respect environment locks, reverse draft toggles, cancel, and stay within narrow terminal bounds', () => {
@@ -108,13 +105,6 @@ test('Swarm permission choices and cancellation preserve command and only dispat
   await startSwarm(h.runtime, h.view, '/swarm another task', 'task'); assert.deepEqual(h.calls, []);
 });
 
-test('Tower accepts direct base branches and refuses to report success if engine refuses activation', async () => {
-  const h = commandHost(); await api.command(h.runtime, h.view, '/tower main'); assert.deepEqual(h.calls, [['tower', true, 'main']]);
-  h.runtime.session.setTowerMode = async () => {}; h.status.towerMode = false;
-  await assert.rejects(api.command(h.runtime, h.view, '/tower on'), /could not be changed/);
-  assert.equal(await api.command(h.runtime, h.view, '/tower teardown'), false); assert.match(TOWER_TEARDOWN_PROMPT, /TowerTeardown.*dirty/);
-});
-
 test('permission defaults require a scope choice; secondary aliases preserve and extend the model pool', async () => {
   const cancel = commandHost(['yolo', '']); await api.command(cancel.runtime, cancel.view, '/permission'); assert.deepEqual(cancel.calls, []);
   const h = commandHost(['yolo', 'default']); await api.command(h.runtime, h.view, '/permission');
@@ -138,10 +128,7 @@ test('NotifyUser commits successful deliveries only, handles children and resets
   panel.clear(); assert.equal(plain(panel), '');
 });
 
-test('LaTeX preferences update already-rendered transcript Markdown and custom status commands are bounded', async () => {
-  const markdown = new Markdown('$\\alpha$', 0, 0, markdownTheme);
-  setRenderLatex(true); assert.match(plain(markdown), /α/);
-  setRenderLatex(false); assert.match(plain(markdown), /\$\\alpha\$/); setRenderLatex(true);
+test('custom status commands are bounded', async () => {
   assert.equal(await runStatusLineCommand('read payload; printf "first\\nsecond"', {}, 500), 'first');
   assert.equal(await runStatusLineCommand('exit 1', {}, 500), null);
   const before = Date.now(); assert.equal(await runStatusLineCommand('sleep 10', {}, 50), null); assert.ok(Date.now() - before < 2000);
@@ -240,7 +227,7 @@ test('real engine: all requested experiments are inspectable and compaction flag
   const runtime = new api.Runtime({ home: f.home, cwd: f.cwd, trust: true }); t.after(() => runtime.close());
   await runtime.harness.setConfig({ providers: { local: { type: 'openai', baseUrl: f.env.CODERAI_MODEL_BASE_URL, apiKey: 'test' } }, models: { local: { provider: 'local', model: 'fixture-model', maxContextSize: 131072 } }, defaultModel: 'local', watch: { enabled: false }, database: { search: false } });
   const features = await runtime.harness.getExperimentalFeatures();
-  for (const id of ['tower', 'notify_user', 'prompt_prediction', 'wait_for', 'full_compaction']) assert.ok(features.some(feature => feature.id === id), id);
+  for (const id of ['notify_user', 'prompt_prediction', 'wait_for', 'full_compaction']) assert.ok(features.some(feature => feature.id === id), id);
   assert.equal(features.find(feature => feature.id === 'full_compaction').enabled, true);
   await runtime.trust(async () => true); const session = await runtime.open();
   await runtime.harness.setConfig({ experimental: { full_compaction: false } }); await session.reloadSession();

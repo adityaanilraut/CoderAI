@@ -56,22 +56,6 @@ export function blockedToolOutcome(
   };
 }
 
-export function failedToolOutcome(toolCall: ToolCall, error: unknown): ToolCallOutcome {
-  const failure = {
-    outcome: 'failed' as const,
-    type: 'unknown' as const,
-    phase: 'execute' as const,
-    reason: errorText(error),
-    data: error,
-  };
-  const result: ToolResult = {
-    toolCallId: toolCall.id,
-    content: [{ type: 'text', text: errorText(error) }],
-    outcome: { type: 'failed', error: failure },
-  };
-  return { type: 'failed', message: toolOutcomeMessage(toolCall, result), error };
-}
-
 export interface ToolCompletionInput {
   readonly toolCall: ToolCall;
   readonly outcome: AsyncToolOutcome;

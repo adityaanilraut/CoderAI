@@ -35,13 +35,13 @@ function parsePollIntervalMs(raw: string): number | null | undefined {
 }
 
 export const cronEnvBindings: EnvBindings<CronConfig> = envBindings(cronConfigSchema, {
-  debug: { env: 'KIMI_CRON_DEBUG', parse: on },
-  noJitter: { env: 'KIMI_CRON_NO_JITTER', parse: on },
-  noStale: { env: 'KIMI_CRON_NO_STALE', parse: on },
-  disabled: { env: 'KIMI_DISABLE_CRON', parse: on },
-  manualTick: { env: 'KIMI_CRON_MANUAL_TICK', parse: on },
-  clock: 'KIMI_CRON_CLOCK',
-  pollIntervalMs: { env: 'KIMI_CRON_POLL_INTERVAL_MS', parse: parsePollIntervalMs },
+  debug: { env: 'CODERAI_CRON_DEBUG', parse: on },
+  noJitter: { env: 'CODERAI_CRON_NO_JITTER', parse: on },
+  noStale: { env: 'CODERAI_CRON_NO_STALE', parse: on },
+  disabled: { env: 'CODERAI_DISABLE_CRON', parse: on },
+  manualTick: { env: 'CODERAI_CRON_MANUAL_TICK', parse: on },
+  clock: 'CODERAI_CRON_CLOCK',
+  pollIntervalMs: { env: 'CODERAI_CRON_POLL_INTERVAL_MS', parse: parsePollIntervalMs },
 });
 
 export const stripCronEnv = stripEnvBoundFields(cronEnvBindings);

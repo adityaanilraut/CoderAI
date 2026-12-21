@@ -66,8 +66,8 @@ export async function chooseModel(runtime: Runtime, view: TerminalView): Promise
     const providerIds = [...new Set([...Object.keys(config.providers ?? {}), ...models.map(([, model]) => model.provider)])].sort();
     const providerName = (id: string) => {
       if (config.providers[id]?.type === 'chatgpt') return 'ChatGPT plan';
-      const name = id === '__kimi_env__' ? config.providers[id]?.type ?? id : id;
-      return ({ openai: 'OpenAI', anthropic: 'Anthropic', deepseek: 'DeepSeek', meta: 'Meta', google: 'Google', 'google-genai': 'Google', kimi: 'Kimi' } as Record<string, string>)[name.toLowerCase()] ?? name;
+      const name = id === '__coderai_env__' ? config.providers[id]?.type ?? id : id;
+      return ({ openai: 'OpenAI', anthropic: 'Anthropic', deepseek: 'DeepSeek', meta: 'Meta', google: 'Google', 'google-genai': 'Google' } as Record<string, string>)[name.toLowerCase()] ?? name;
     };
     const provider = await view.chooseSearchable('Choose a provider:', [
       ...providerIds.map(id => ({ value: id, label: providerName(id), description: `${models.filter(([, model]) => model.provider === id).length} configured models` })),

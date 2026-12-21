@@ -16,7 +16,6 @@ await build({
     export { InMemoryStorageService } from './packages/core/src/store/backend/memory.ts';
     export { createRequester } from './packages/core/src/llm/requester.ts';
     export { googleGenAIProtocol } from './packages/core/src/llm/builtin/protocol/google-genai/index.ts';
-    export { normalizeKimiToolSchema } from './packages/core/src/llm/builtin/provider/kimi/schema.ts';
     export { prepareSystemPromptContext } from './packages/agent-core-v2/src/agent/profile/context.ts';
     export { mcpEnvBindings } from './packages/agent-core-v2/src/app/mcpConfig/configSection.ts';
     export { StdioReadBuffer, StdioMessageTooLargeError } from './packages/agent-core-v2/src/mcpCore/stdio-read-buffer.ts';
@@ -43,28 +42,6 @@ test('session journal replays fragmented Unicode and recognizes its own concurre
   await storage.append('agent', 'wire.jsonl', Buffer.from('{"text":"external"}\n'));
   assert.equal(log.externallyModified('agent', 'wire.jsonl'), true);
   log.dispose();
-});
-
-test('Kimi tool schemas keep an object root and expand references in union branches', () => {
-  const input = {
-    type: ['object', 'null'],
-    oneOf: [
-      { $ref: '#/$defs/File' },
-      { properties: { pattern: { type: 'string' } }, required: ['pattern'] },
-    ],
-    $defs: {
-      File: { properties: { path: { const: 'README.md' } }, required: ['path'] },
-    },
-  };
-  const schema = api.normalizeKimiToolSchema(input);
-  assert.equal(schema.type, 'object');
-  assert.deepEqual(schema.anyOf, [
-    { type: 'object', properties: { path: { type: 'string', const: 'README.md' } }, required: ['path'] },
-    { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] },
-  ]);
-  assert.equal(schema.oneOf, undefined);
-  assert.equal(schema.$defs, undefined);
-  assert.equal(input.oneOf[0].$ref, '#/$defs/File');
 });
 
 test('Google requests keep HTTP request IDs separate from response IDs and release abort listeners', async () => {
@@ -133,7 +110,7 @@ test('stdio MCP decodes split frames and clears an oversized unfinished frame', 
   assert.throws(() => reader.readMessage(), api.StdioMessageTooLargeError);
   assert.equal(reader.bufferedBytes, 0);
   const limitEnv = api.mcpEnvBindings.maxStdioMessageBytes;
-  assert.equal(limitEnv.env, 'KIMI_MCP_MAX_STDIO_MESSAGE_BYTES');
+  assert.equal(limitEnv.env, 'CODERAI_MCP_MAX_STDIO_MESSAGE_BYTES');
   assert.equal(limitEnv.parse('1024'), 1024);
   assert.equal(limitEnv.parse('0'), undefined);
 });

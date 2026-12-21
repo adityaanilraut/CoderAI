@@ -114,12 +114,12 @@ export function splitAgentsMdFiles(
 
 export const AGENTS_MD_PLAIN_NAMES = ['AGENTS.md', 'agents.md'] as const;
 
-export function dotKimiAgentsMdPath(dir: string): string {
+export function dotCoderaiAgentsMdPath(dir: string): string {
   return join(dir, '.coderai', 'AGENTS.md');
 }
 
 export function agentsMdCandidatePaths(dir: string): string[] {
-  return [dotKimiAgentsMdPath(dir), ...AGENTS_MD_PLAIN_NAMES.map((name) => join(dir, name))];
+  return [dotCoderaiAgentsMdPath(dir), ...AGENTS_MD_PLAIN_NAMES.map((name) => join(dir, name))];
 }
 
 export function extractAgentsMdPathsFromSystemPrompt(systemPrompt: string): string[] {
@@ -146,8 +146,8 @@ export async function findAgentsMdInDir(
   dir: string,
 ): Promise<string[]> {
   const found: string[] = [];
-  const dotKimi = dotKimiAgentsMdPath(dir);
-  if (await isNonEmptyFile(deps, dotKimi)) found.push(dotKimi);
+  const dotCoderai = dotCoderaiAgentsMdPath(dir);
+  if (await isNonEmptyFile(deps, dotCoderai)) found.push(dotCoderai);
   for (const fileName of AGENTS_MD_PLAIN_NAMES) {
     const candidate = join(dir, fileName);
     if (await isNonEmptyFile(deps, candidate)) {
@@ -213,7 +213,7 @@ export async function loadAgentsMdForRoots(
     const dirs = dirsRootToLeaf(rootWorkDir, projectRoot);
 
     for (const dir of dirs) {
-      await collect(deps.fs, dotKimiAgentsMdPath(dir));
+      await collect(deps.fs, dotCoderaiAgentsMdPath(dir));
       for (const fileName of AGENTS_MD_PLAIN_NAMES) {
         if (await collect(deps.fs, join(dir, fileName))) break;
       }
